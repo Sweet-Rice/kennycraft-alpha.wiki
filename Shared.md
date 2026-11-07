@@ -241,7 +241,7 @@ VTRACE result (rd, low 16 bits)
 
 **VGET fields** · 0 hit cell (packed like VSET field 0) · 1 t at hit (Q16.16)
 
-The start cell itself is never tested. A ray that leaves the world returns hit = 0. Per lead decision (#6), on a miss (hit = 0), face axis, face sign, block type, hit_cell, and t_hit are UNDEFINED; software and tests must only assert hit = 0 and steps taken. Full result and VGET comparisons apply only to actual hits.
+The start cell itself is never tested. A ray that leaves the world returns hit = 0. On a miss (hit = 0), face axis, face sign, block type, hit_cell and t_hit are undefined (Tai, Nov 7); software and tests assert only hit = 0 and steps taken. Full result and VGET comparisons apply only to hits.
 
 ### Memory map
 
