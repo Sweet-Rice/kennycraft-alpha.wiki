@@ -11,5 +11,3 @@ An 8-lane SIMD GPU grown from Tai's multi-cycle RV32I core, running a voxel Mine
 | [[Bennett]] | Bennett | Toolchain, gpu.h, simulator, Verilator harness, make targets, arena allocator |
 
 Tai_2 wins wherever pages disagree. Frozen sections change only through a change request in [[Shared]] → Decisions.
-
-Live source: [KennyCraft Design Doc](https://claude.ai/artifact/Y86Tmar6oFqLZj4tQnExi1). These pages are a snapshot exported from it.
