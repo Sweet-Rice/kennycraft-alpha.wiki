@@ -408,7 +408,7 @@ Sync pulses are active low. The nominal pixel clock is 25.175 MHz. 25.0 MHz work
 
 - One select bit picks the front buffer. The CPU always writes the back buffer at 0x4000\_0000.
 - Writing FB\_SWAP sets `swap_pending`. At the start of vblank the select bit flips and `swap_pending` clears.
-- The game polls FB\_SWAP with mask 0x01 until it reads 0 before starting the next frame. MMIO is only touched with mask 0x01 (Tai\_2 section 2).
+- The game polls FB\_SWAP with mask 0x01 until it reads 0 just before the kernel starts drawing the next frame (D21). Lane-0 work that never touches the back buffer (keys, physics, chunk manager, camera) runs before that wait, overlapping vblank. MMIO is only touched with mask 0x01 (Tai\_2 section 2).
 
 ### Display chain
 
