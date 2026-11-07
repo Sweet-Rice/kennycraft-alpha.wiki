@@ -213,13 +213,14 @@ If the condition is false everywhere, DIF jumps straight to DELSE, which sets th
 uint32_t saved = mask_get();
 while (ballot(walking)) {               // uniform, BALLOT writes every lane
     /* one DDA step on every active lane */
+    out->res = res; out->t = t;         // results to memory before the lane can drop out
     if (!ballot(still_walking)) break;  // exit before the mask would reach 0
     lmask(still_walking);               // finished lanes drop out
 }
 mask_set(saved);
 ```
 
-The exit test runs before LMASK, so the mask is never 0 when the loop ends, and the code after it can still reload anything the compiler spilled (D20). Under M = 0 a load does nothing, so a spilled `saved` would come back as lane 0's stale register.
+The exit test runs before LMASK, so the mask is never 0 when the loop ends, and the code after it can still reload anything the compiler spilled (D20). Under M = 0 a load does nothing, so a spilled `saved` would come back as lane 0's stale register. Results are stored on every iteration because a dropped lane's registers can't be trusted: the compiler may already have overwritten them with next-step work it moved above the LMASK.
 
 ### Where GCC can hurt us
 
@@ -231,6 +232,7 @@ GCC doesn't know masks exist. These are the failure modes and the rules that pre
 | GCC moves plain arithmetic across a mask change | Fewer lanes get the value than you expected | Pin values with `gpu_keep(x)` before changing the mask |
 | A value computed under a partial mask is read under a wider one | Lanes that were off see stale data | That's the semantics. Keep it in mind when restoring masks. |
 | A spill reloaded while M = 0 | The load touches no lane, so the next MASKSET or `ret` uses a stale register (this rebooted the 8-lane game) | Never let a mask loop end with M = 0: test BALLOT before LMASK (D20) |
+| GCC/clang moves next-iteration work above an LMASK | A lane that drops out freezes with its result registers already overwritten (rays that hit came out as sky on the 8-lane chip) | Store results that must survive an LMASK to memory inside the loop, before the exit test (D20) |
 | Spills to the stack | Each spill serializes over 8 lanes | Keep the kernel small and use `-O2`. Look at the stack size in the map file. |
 
 The simulator catches all of these before hardware does.

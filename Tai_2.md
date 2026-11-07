@@ -112,6 +112,8 @@ DENDIF:       if (sp == 0) halt(DIVSTACK);
 
 The DDA walk is a mask loop: save the mask, run `while (ballot(p)) { ...; if (!ballot(p_next)) break; lmask(p_next); }`, then restore the saved mask. The exit test comes before the LMASK, so M never reaches 0 inside the loop or at the restore (D20). This matters because a load or store under M = 0 touches nothing: if the compiler spilled the saved mask (or a return address) to the stack, the reload after a loop that ended with M = 0 loads nothing, and MASKSET then takes lane 0's stale register. That rebooted the 8-lane game with the old `lmask(p); if (!ballot(...)) break;` order. Function calls with M = 0 are not allowed either, because JAL would not write the return address in any lane. Lane lint allows the extra uniform exit branch.
 
+C code can't rely on a frozen lane's registers, or on a mask saved in a register. A lane that LMASK drops keeps whatever its registers hold at that instruction, and the compiler is free to move work from the next iteration above the LMASK (clang does this with the DDA's tMax updates). By the time the lane freezes, its result registers may already be overwritten. So **results that must survive an LMASK go to memory first**: store them inside the loop, before the exit test and the LMASK. A finished lane's last store is then its result. A mask loop never exits with M = 0, so the saved mask is always restored while some lane is active (D20).
+
 ### Errors
 
 | ERR bit | Cause |
