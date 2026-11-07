@@ -16,7 +16,8 @@ The core runs RV32I + Zmmul plus 12 custom instructions in three opcode spaces. 
 | FENCE, FENCE.I | No-op |
 | ECALL, EBREAK, every CSR instruction | Illegal (there is no Zicsr) |
 | Misaligned load or store (LW/SW not 4-aligned, LH/LHU/SH not 2-aligned) | Illegal |
-| Fetch outside instruction memory, or from a PC that is not 4-aligned | Illegal |
+| Fetch outside instruction memory | Illegal |
+| Taken branch, JAL or JALR whose target is not 4-aligned | Illegal at the branch or jump itself: ERR\_PC is its own PC, the target is never fetched and the link register is not written (D16) |
 | Load or store to an unmapped region (address bits 31:28 = 0x8 to 0xF, or GPU memory at offsets ≥ 0x1\_1000) | Loads return 0, stores are dropped, no error |
 | Anything else: every opcode, funct3 or funct7 this section does not define (including 16-bit compressed words) | Illegal (D16) |
 
@@ -298,7 +299,7 @@ Build.
 2. Mask register, LANES bits, reset 1. Lane write enable is wb_en & (M[i] | uniform_write) & (rd != 0), where uniform_write is set only for BALLOT and MASKGET.
 3. LANEID and MASKALL per Tai_2.
 4. Scalar lane mux (lowest active lane, lane 0 when M = 0) feeding branch decisions and JALR targets for now. Branch uniform checking comes in P5, so for now take the scalar lane's outcome.
-5. rtl/core/lsu.sv. A priority encoder walks active lanes in ascending order. Issue lane n's address while lane n-1's load data returns, so N active lanes take about N + 1 cycles. Loaded data lands in a per-lane holding register and all lanes write back together. Inactive lanes make no bus access. A store to the world region writes the same address in all four world copies.
+5. rtl/core/lsu.sv. A priority encoder walks active lanes in ascending order. Issue lane n's address while lane n-1's load data returns, so N active lanes take about N + 1 cycles. Loaded data lands in a per-lane holding register and all lanes write back together. Inactive lanes make no bus access. A store to the world region writes the same address in both world copies (D17).
 
 Touch only. rtl/core/*, tb/core/*.
 
