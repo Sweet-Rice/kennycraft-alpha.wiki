@@ -17,7 +17,7 @@ The core runs RV32I + Zmmul plus 12 custom instructions in three opcode spaces. 
 | ECALL, EBREAK, every CSR instruction | Illegal (there is no Zicsr) |
 | Misaligned load or store (LW/SW not 4-aligned, LH/LHU/SH not 2-aligned) | Illegal |
 | Fetch outside instruction memory, or from a PC that is not 4-aligned | Illegal |
-| Load or store to an unmapped region (address bits 31:28 = 0x7 to 0xF) | Loads return 0, stores are dropped, no error |
+| Load or store to an unmapped region (address bits 31:28 = 0x8 to 0xF, or GPU memory at offsets ≥ 0x1\_1000) | Loads return 0, stores are dropped, no error |
 | Anything else: every opcode, funct3 or funct7 this section does not define (including 16-bit compressed words) | Illegal (D16) |
 
 "Illegal" always means set ERR.ILLEGAL, latch the PC into ERR\_PC and halt until reset. Reset clears ERR and ERR\_PC.
@@ -247,7 +247,7 @@ Build.
 1. rtl/ddr/mig/. Generate the 7-series MIG for the Arty A7-100T's 256 MB DDR3L (16-bit) from Digilent's published MIG project file. Do not hand-tune timing parameters. If the project file is not in the repo, stop and ask.
 2. rtl/ddr/ddr_clk.sv. A second MMCM from the 100 MHz board clock giving 166.67 MHz (MIG system clock) and 200 MHz (MIG reference clock).
 3. Async FIFOs (XPM) for commands, read data and write data between the MIG user clock (about 81 MHz) and the 50 MHz core clock.
-4. rtl/ddr/chunk_engine.sv on the 50 MHz side. A command queue of depth 8 fed by CHUNK_CMD. LOAD reads 256 x 128-bit transfers from DDR3 address (cz*256 + cx)*4096 and writes the 8,192 blocks into slot (cx mod 4, cz mod 4) of all four world copies. STORE reads that slot from copy 0 and writes it back. Pause while VTRACE busy is high. CHUNK_DONE increments once per finished command.
+4. rtl/ddr/chunk_engine.sv on the 50 MHz side. A command queue of depth 8 fed by CHUNK_CMD. LOAD reads 256 x 128-bit transfers from DDR3 address (cz*256 + cx)*4096 and writes the 8,192 blocks into slot (cx mod 4, cz mod 4) of both world copies (D17). STORE reads that slot from copy 0 and writes it back. Pause while VTRACE busy is high. CHUNK_DONE increments once per finished command.
 5. rtl/ddr/world_remap.sv between every world requester (core, VTRACE) and world_mem. Physical x = (x + WIN_ORIGIN.x) mod 64, same for z. Reads in a slot whose SLOT_VALID bit is 0 return 0. The chunk engine bypasses the remap and writes physical addresses.
 6. The registers DDR_STATUS, CHUNK_CMD, CHUNK_DONE, SLOT_VALID and WIN_ORIGIN at the offsets in the Interfaces MMIO table. A CHUNK_CMD write while the queue is full stalls the core until there is room.
 7. rtl/ddr/ddr_model.sv. A behavioral stand-in for the MIG user interface (an array plus a fixed latency) so Verilator and Bennett's simulator can run the chunk engine without the real controller.
@@ -347,10 +347,10 @@ Read. Tai page, VTRACE Ray Unit in full (Per-lane state, One step, v1 timing, Wo
 Build.
 1. rtl/vtrace/vtrace.sv with the port list from the Tai page, character for character. If the port list cannot work, stop and say why. Do not edit it.
 2. Per-lane state as listed. cfg_we writes cfg_field from cfg_data only in lanes set in lane_mask.
-3. On start, every lane in lane_mask walks. Two cycles per step. STEP picks the smallest tMax, moves the cell, adds tDelta with saturation at 0x7FFF_FFFF and issues world_addr. CHECK reads world_data and finishes the lane on a solid block (hit = 1) or on leaving 0..63 / 0..31 / 0..63 (hit = 0). The start cell is never tested.
+3. On start, every lane in lane_mask walks. Four cycles per step with two world copies (D17): STEP picks the smallest tMax, moves the cell, adds tDelta with saturation at 0x7FFF_FFFF and issues world_addr, which is held for WORLD_LATENCY = 2 cycles. CHECK reads world_data and finishes the lane on a solid block (hit = 1) or on leaving 0..63 / 0..31 / 0..63 (hit = 0). The start cell is never tested.
 4. Stop when every active lane is done or max_steps is reached. A max_steps of 0 or an empty lane_mask raises done on the next cycle with no state change. Inactive lanes' results never change.
 5. result packs hit, face axis, face sign, block type and steps exactly as the VTRACE result table says. hit_cell packs x, y, z like VSET field 0. t_hit is Q16.16.
-6. World address = {y[4:0], z[5:0], x[5:0]} with 1-cycle read latency.
+6. World address = {y[4:0], z[5:0], x[5:0]}. world_data is valid WORLD_LATENCY cycles after world_addr (parameter, default 2 for two world copies; the testbench also runs it at 1).
 
 Touch only. rtl/vtrace/*, tb/vtrace/*.
 
@@ -363,13 +363,13 @@ Done when.
 ### P7 · VTRACE integration (hour 10 to 12)
 
 ```text
-Goal. Make VSET, VTRACE and VGET real instructions in the Stage 1 core, backed by four world copies, so Kennedy's VTRACE kernel runs on the board.
+Goal. Make VSET, VTRACE and VGET real instructions in the Stage 1 core, backed by two world copies (D17), so Kennedy's VTRACE kernel runs on the board.
 
 Read. Tai_2 sections 1 and 2 (custom-1 encodings, VSET, VTRACE and VGET masking rows). Tai page, VTRACE Ray Unit (Port list, World addressing) and Memory & Display (Block RAM budget). Shared page, Interfaces, Ray unit.
 
 Build.
 1. Decode custom-1. VSET drives cfg_we, cfg_field = funct7, cfg_data = each lane's rs1, lane_mask = M. VTRACE pulses start with max_steps = scalar lane rs1[7:0], stalls the FSM until done, then writes result to rd in active lanes. VGET reads hit_cell (field 0) or t_hit (field 1) into rd in active lanes. VGET field 2 and up is illegal.
-2. rtl/mem/world_mem.sv. Four copies of 131,072 x 4 bits. Copy n serves lanes 2n (port A) and 2n+1 (port B). The core owns both ports except while busy is high, when VTRACE owns them. Core stores write all four copies at the same address, and core loads read copy 0.
+2. rtl/mem/world_mem.sv. Two copies of 131,072 x 4 bits (D17). Copy n serves lanes 4n to 4n+3, two lanes per port, so a VTRACE step reads in two cycles. The core owns both ports except while busy is high, when VTRACE owns them. Core stores write both copies at the same address, and core loads read copy 0.
 3. Add the VTRACE module to rtl/top.sv.
 
 Touch only. rtl/core/* (decode, FSM, writeback only), rtl/mem/world_mem.sv, rtl/top.sv, tb/core/*.
@@ -378,7 +378,7 @@ Done when.
 - t_vtrace passes on the simulator, in Verilator and on the board with identical traces.
 - Kennedy's VTRACE kernel produces the same pixels as the software DDA kernel in make check.
 - Timing met at 50 MHz. Fill the Stage 2 row of the Actual utilization table and report fps from CYCLES at 160x120.
-- If BRAM goes over 135 or timing fails, stop and report. The fallback is two world copies (Tai page, Block RAM budget), and that is Tai's call.
+- If BRAM goes over 135 or timing fails, stop and report. The fallback is fewer GPU memory pages or a 32³ world (Tai page, Block RAM budget), and that is Tai's call.
 ```
 
 ## 7 · Prompt · Pipelined core

@@ -8,8 +8,8 @@ GPU/CPU hardware. Owner · Tai.
 | --- | --- | --- | --- |
 | Stage 0 · one lane, the whole game | VGA, framebuffer, palette, Zmmul, UART RX FIFO and TX, MMIO, address decoder, hex-initialized memories, reset at 0x0000. From hour 3, brings the game up on the board with Kennedy (keys, swap timing). Runs the DDR3 agent (P2b) from hour 0 and merges the chunk store by hour 5 (D14). | A kernel frame on the board by hour 3. The game plays by hour 5, loading chunks from DDR3. | Interfaces v1.0. Bennett's hex images by hour 2. A VGA test pattern and constraints file ready before the event (D11). |
 | Stage 1 · eight lanes | LANES = 8. Register files, active mask, lane-control instructions, lane-serial LSU, uniform-branch detector, divergence stack (Tai\_2 section 2). Bring-up ladder in the GPU Core section (Tai tab). Starts the VTRACE agent at hour 5. | The same game on 8 lanes at about 8 fps, every per-instruction test green in Verilator. | Custom instructions in the simulator by hour 5. VTRACE port list frozen by hour 5. |
-| Stage 2 · VTRACE | Integrates the VTRACE agent's module into the multi-cycle core, world × 4. Starts the pipelining agent at hour 10. | t\_vtrace green on the board, about 35 fps measured with CYCLES. | Stage 1 green. The VTRACE module passing its own testbench. |
-| Pipelined core | Reviews and integrates the pipelining agent's core, with VTRACE as one more stall. | The pipelined core runs the game on the board at 320×240, about 20 fps. | Stage 2 done. The agent's core matching the multi-cycle trace. |
+| Stage 2 · VTRACE | Integrates the VTRACE agent's module into the multi-cycle core, world × 2 (D17). Starts the pipelining agent at hour 10. | t\_vtrace green on the board, about 32 fps measured with CYCLES. | Stage 1 green. The VTRACE module passing its own testbench. |
+| Pipelined core | Reviews and integrates the pipelining agent's core, with VTRACE as one more stall. | The pipelined core runs the game on the board at 320×240, about 17 fps (D17). | Stage 2 done. The agent's core matching the multi-cycle trace. |
 | Stage 3 · stretch | Stretches in the order below. | Each stretch passes make check on the board, or it is reverted before hour 21. | Pipelined core in, or skipped. |
 
 ## Agent workstreams (D10)
@@ -107,7 +107,8 @@ top
 ├── imem             32 KB, from kc_imem.hex
 ├── dmem             32 KB
 ├── world_remap      window origin and slot-valid, between core/VTRACE and world_mem
-├── world_mem        4 copies, 4-bit wide, the 64 x 32 x 64 window
+├── world_mem        2 copies (D17), 4-bit wide, the 64 x 32 x 64 window
+├── gpu_mem          68 KB at 0x7000_0000, tile rasterizer (D17)
 ├── chunk_engine      DDR3 <-> window slot copies, MMIO 0x2C to 0x3C
 │   ├── ddr_clk      MMCM, 166.67 MHz and 200 MHz for MIG
 │   └── mig_ddr3     Xilinx MIG, 256 MB DDR3L
@@ -181,7 +182,7 @@ Entry criteria. Stage 1 renders pixel-exact against the simulator and make check
 - A priority encoder picks the next active lane.
 - Issue lane n's address while lane n−1's load data comes back, so N active lanes take about N + 1 cycles.
 - Loaded values land in a per-lane result register and are written back together in WRITEBACK.
-- A store to the world region writes the same address in all four world copies.
+- A store to the world region writes the same address in both world copies.
 - World ports are owned by the core except while VTRACE is busy (the core is stalled then anyway).
 
 ### Divergence
@@ -240,14 +241,14 @@ The simulator catches all of these before hardware does.
 
 Rough numbers, so we know what to expect and what to cut. The method is here so anyone can redo it with real CPI and step counts.
 
-Assumptions. CPI 4. Average ray 30 DDA steps. About 120 instructions per pixel group for ray setup, shading and the pixel write. Software DDA about 15 instructions per step plus one serialized world load (9 cycles). VTRACE v1 at 2 cycles per step. 50 MHz.
+Assumptions. CPI 4. Average ray 30 DDA steps. About 120 instructions per pixel group for ray setup, shading and the pixel write. Software DDA about 15 instructions per step plus one serialized world load (9 cycles). VTRACE v1 at 4 cycles per step with two world copies (D17). 50 MHz.
 
 | Configuration | Cycles per 8-pixel group | Groups per frame | Frame rate |
 | --- | --- | --- | --- |
 | Stage 1, software DDA, 160×120 | (120 + 30 × 15) × 4 + 30 × 9 ≈ 2,550 | 2,400 | about 8 fps |
-| Stage 2, VTRACE, 160×120 | 120 × 4 + 30 × 2 + 50 ≈ 600 | 2,400 | about 35 fps |
-| Stage 2, VTRACE, 320×240 | ≈ 600 | 9,600 | about 9 fps |
-| Pipelined + VTRACE, 320×240 | ≈ 250 | 9,600 | about 20 fps |
+| Stage 2, VTRACE, 160×120 | 120 × 4 + 30 × 4 + 50 ≈ 650 | 2,400 | about 32 fps |
+| Stage 2, VTRACE, 320×240 | ≈ 650 | 9,600 | about 8 fps |
+| Pipelined + VTRACE, 320×240 | ≈ 310 | 9,600 | about 17 fps |
 
 Takeaway. Instruction count dominates, not memory. VTRACE is the big win, then pipelining. Measure the real steps-per-ray with CYCLES as soon as the kernel runs on the simulator.
 
@@ -302,18 +303,18 @@ else if (world[x, y, z] != air)             → done, hit = 1, t_hit = t
 
 ### v1 timing (multi-cycle)
 
-Two cycles per step. STEP computes the next cell and issues the world address. CHECK reads the block type and decides. All 8 lanes step in parallel, each on its own BRAM port.
+Four cycles per step with two world copies (D17). STEP computes the next cell and issues the world address. CHECK reads the block type and decides. Each copy has two ports, so 4 lanes read per cycle and the 8 lanes take two read cycles per step. With four copies it would be two cycles per step, every lane on its own BRAM port.
 
 **v2 later.** One step per cycle by stepping speculatively. The check lags one cycle behind, and on a hit the unit rolls back to the previous cell, which it keeps in a register.
 
 ### World addressing
 
-Address = {y\[4:0\], z\[5:0\], x\[5:0\]}, 17 bits, into a 4-bit-wide memory. Copy n serves lanes 2n (port A) and 2n + 1 (port B). These addresses are window-relative. world\_remap adds WIN\_ORIGIN and returns air for invalid slots, so VTRACE itself doesn't change for chunks (D14).
+Address = {y\[4:0\], z\[5:0\], x\[5:0\]}, 17 bits, into a 4-bit-wide memory. Copy n serves lanes 4n to 4n + 3, two lanes per port per cycle (D17). These addresses are window-relative. world\_remap adds WIN\_ORIGIN and returns air for invalid slots, so VTRACE itself doesn't change for chunks (D14).
 
 ### Port list (Frozen with the Interfaces section (Shared tab))
 
 ```verilog
-module vtrace #(parameter int LANES = 8) (
+module vtrace #(parameter int LANES = 8, parameter int WORLD_LATENCY = 2) (
   input  logic             clk,
   input  logic             rst,
   // VSET: write one field for all active lanes
@@ -330,13 +331,15 @@ module vtrace #(parameter int LANES = 8) (
   output logic [15:0]      result     [LANES],
   output logic [16:0]      hit_cell   [LANES],
   output logic [31:0]      t_hit      [LANES],
-  // world read ports, one per lane, 1-cycle read latency
+  // world read ports, one per lane. world_addr is held for WORLD_LATENCY
+  // cycles and world_data is valid WORLD_LATENCY cycles after it (2 with two
+  // world copies, D17; 1 with four)
   output logic [16:0]      world_addr [LANES],
   input  logic [3:0]       world_data [LANES]
 );
 ```
 
-The top level muxes each world copy's two ports between the core and VTRACE using `busy`.
+The top level shares each world copy's two ports between 4 lanes: lanes 4n and 4n + 1 read in the first cycle and lanes 4n + 2 and 4n + 3 in the second, and the top registers the data so every lane's world_data is valid after WORLD\_LATENCY = 2 cycles (D17). It muxes the ports between the core and VTRACE using `busy`.
 
 ### Standalone test
 
@@ -365,14 +368,15 @@ int32_t  t = VGET(1);
 | --- | --- | --- | --- |
 | Instruction memory | 32 KB | 8 | Initialized from kc\_imem.hex |
 | Data memory | 32 KB | 8 | Camera, game state, 1/x table, chunk bitmap, lane stacks |
-| World window × 4 copies | 64 KB each (4 bits × 131,072 blocks) | 64 | Copy n serves lanes 2n and 2n + 1. Holds 4 × 4 chunks (D14). |
+| World window × 2 copies (D17) | 64 KB each (4 bits × 131,072 blocks) | 32 | Copy n serves lanes 4n to 4n + 3. Holds 4 × 4 chunks (D14). |
+| GPU memory (D17) | 68 KB | 17 | Tile rasterizer mesh pages and command lists, 0x7000\_0000 |
 | Framebuffer × 2 | 76,800 B each | 38 | Dual-clock |
 | Textures | 16 types × 3 faces × 16 × 16 × 4 bits | 2 | Top, side, bottom |
 | Palette | 256 × 12 bits | 1 |  |
 | DDR3 FIFOs | 2 × (128 bits × 512) | 4 | Chunk read and write data across clock domains |
-| **Total** |  | **125 of 135** | Register files are LUT RAM. MIG itself uses LUTs, not BRAM. |
+| **Total** |  | **110 of 135** | Register files are LUT RAM. MIG itself uses LUTs, not BRAM. |
 
-**If it doesn't fit or close timing.** Two world copies (VTRACE serves 4 lanes per cycle, half speed), or a 32 × 32 × 32 world.
+**If it doesn't fit or close timing.** Shrink GPU memory (fewer mesh pages), or a 32 × 32 × 32 world.
 
 ### Actual utilization (fill in from Vivado)
 
@@ -424,7 +428,7 @@ DDR3 holds the whole 4,096 × 32 × 4,096 world as 65,536 chunks of 4 KB. The re
 | mig\_ddr3 | Xilinx 7-series MIG for the Arty's 256 MB DDR3L (16-bit). Generated from Digilent's published MIG project file, never hand-tuned. Raises calib\_done when the memory is trained. |
 | ddr\_clk | Second MMCM from the 100 MHz board clock, giving 166.67 MHz and 200 MHz for MIG |
 | Async FIFOs | Commands, read data and write data between the MIG user clock (about 81 MHz) and the 50 MHz core |
-| chunk\_engine | 50 MHz side. Command queue depth 8, fed by CHUNK\_CMD. LOAD reads 256 transfers of 16 B and writes 8,192 blocks into the chunk's slot in all four world copies. STORE reads the slot from copy 0 and writes it back. Bumps CHUNK\_DONE once per command. |
+| chunk\_engine | 50 MHz side. Command queue depth 8, fed by CHUNK\_CMD. LOAD reads 256 transfers of 16 B and writes 8,192 blocks into the chunk's slot in both world copies. STORE reads the slot from copy 0 and writes it back. Bumps CHUNK\_DONE once per command. |
 | world\_remap | Sits between the core, VTRACE and world\_mem. Physical x = (x + WIN\_ORIGIN.x) mod 64, same for z. Reads in an invalid slot return air. The chunk engine bypasses it and writes physical addresses. |
 | ddr\_model | Behavioral stand-in for the MIG user interface (an array with a fixed latency) for Verilator and the simulator, since MIG can't be simulated in Verilator |
 

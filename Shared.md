@@ -45,9 +45,9 @@ Every stage is a working demo and the fallback for the next one. Who does what i
 | --- | --- | --- | --- |
 | 0 | Single-lane multi-cycle RV32I + Zmmul, program baked into BRAM, framebuffer, VGA, UART for keys, DDR3 chunk store (D14) | Kernel frame by hour 3. The whole game on one lane by hour 5, streaming chunks from DDR3, 1 to 3 fps at 160×120 (flat colors, 16-step view distance). | 5 |
 | 1 | 8-lane multi-cycle SIMD core with mask, ballot, divergence stack | The same game on all 8 lanes, about 8 fps. The actual GPU. | 10 |
-| 2 | VTRACE ray unit (hardware DDA) | About 35 fps at 160×120 | 12 |
+| 2 | VTRACE ray unit (hardware DDA) | About 32 fps at 160×120 (two world copies, D17) | 12 |
 | 3 | Stretch, in order (Stretch order, Tai tab) | Fog accumulator in VTRACE, two-level traversal, shadow rays for god rays, or a separate CPU and GPU | 15–21 |
-| P | Pipelined core, built by an agent in parallel with VTRACE (D10) | 320×240 at about 20 fps | About 15 |
+| P | Pipelined core, built by an agent in parallel with VTRACE (D10) | 320×240 at about 17 fps | About 15 |
 
 The game runs on the chip from Stage 0, so every later stage is a frame rate upgrade to a game that already works.
 
@@ -84,6 +84,7 @@ Walk around generated terrain, break and place textured blocks, then point at th
 | D14 | Nov 7 | DDR3 is the chunk store, built in Stage 0. Its 256 MB holds a 4,096 × 32 × 4,096 world as 65,536 chunks of 16 × 32 × 16 blocks, and the chunk engine is the only thing that touches it. The BRAM world becomes a 4 × 4-chunk window around the player. If the MIG controller isn't calibrating on the board by hour 6, chunks come from procedural generation through the same API. | Kennedy wants a big, persistent world. The renderer keeps 1-cycle BRAM reads, so DDR3 latency never reaches VTRACE, and the window plus chunk manager are needed for any big world anyway. | Tai | ☐ T ☐ K ☐ B |
 | D15 | Nov 7 | Rendering is tile-based and image-order. The kernel walks the screen in 8 × 8-pixel tiles, and each pass of the 8 lanes shades a 4 × 2 block. The world is loaded in chunks (D14). No hardware cache. The renderer only ever reads the BRAM window, and the CPU decides what is in it. | Compact blocks send rays in similar directions, so lanes finish together and fewer sit idle. Ray tracing needs no rasterizer and no depth buffer, and the chunk window keeps DDR3 latency away from VTRACE. | Tai | ☐ T ☐ K ☐ B |
 | D16 | Nov 7 | Every encoding Tai\_2 section 1 does not explicitly define is illegal: other opcodes (including 16-bit compressed words), reserved funct3/funct7 values, VSET with funct7 ≥ 8, and a fetch from a PC that is not 4-aligned. Reset clears ERR and ERR\_PC. (CR1) | One rule with no gaps for the RTL, the simulator and the tests. An error halts until reset, so nothing needs ERR to survive it. | Tai | ☑ T ☐ K ☐ B |
+| D17 | Nov 7 | The world window keeps **two** BRAM copies instead of four. The freed BRAM pays for 68 KB of GPU memory at 0x7000\_0000 for Kennedy's tile rasterizer (mesh pages and per-tile command lists). The rasterizer is the software renderer for Stages 0 and 1. VTRACE stays the Stage 2 path, serving 4 lanes per cycle. Amends D15. (CR2) | The rasterizer runs 1.6 to 3× fewer instructions than the software ray tracer on most golden shots (`make compare`, PR #3), roughly 13 to 24 fps at Stage 1 instead of about 8. Two copies cost nothing before Stage 2, about 8% with VTRACE at 160×120 (32 vs 35 fps) and about 20% on the pipelined core at 320×240 (17 vs 21 fps). | Tai | ☑ T ☐ K ☐ B |
 
 ### What changed from Kenny's Nov 4 plan
 
@@ -118,6 +119,7 @@ So nobody has to diff it by hand.
 | # | Date | Requested by | Change | Reason | T | K | B |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | CR1 | Nov 7 | Tai | Tai\_2 section 1: anything not explicitly defined is illegal (D16). Interfaces, MMIO: ERR and ERR\_PC clear on reset. | Spec gaps found while building P0 and P2 | ☑ |  |  |
+| CR2 | Nov 7 | Tai | Memory map: 0x7000\_0000 becomes 68 KB of GPU memory, and unmapped is now 0x8 to 0xF. World window: two copies (D17). VTRACE port list: new parameter WORLD\_LATENCY = 2, so world\_data arrives 2 cycles after world\_addr (Tai tab, VTRACE). | Fit the tile rasterizer's memory on the chip | ☑ |  |  |
 
 ## Stages
 
@@ -134,8 +136,8 @@ The split is built so nobody waits on the board. The one-lane game needs only pl
 | 3 | First kernel frame on the board |  |
 | 5 | The whole game playable on one lane, streaming chunks from DDR3 | 1 to 3 fps (flat colors, 16-step view distance) |
 | 10 | The same game on 8 lanes | About 8 fps |
-| 12 | VTRACE integrated | About 35 fps |
-| About 15 | Pipelined core with VTRACE | Enough headroom for 320×240 at about 20 fps |
+| 12 | VTRACE integrated | About 32 fps |
+| About 15 | Pipelined core with VTRACE | Enough headroom for 320×240 at about 17 fps |
 | 15 to 21 | Stretch window |  |
 | 21 | Freeze |  |
 
@@ -245,11 +247,13 @@ The start cell itself is never tested. A ray that leaves the world returns hit =
 | --- | --- | --- |
 | 0x0000\_0000 | Instruction memory, 32 KB. Contents come from kc\_imem.hex at build time (D8). | Fetch only |
 | 0x1000\_0000 | Data memory, 32 KB | Read / write |
-| 0x2000\_0000 | World window, one byte per block, index = (y × 64 + z) × 64 + x in window-relative coordinates. Low 4 bits = type. Hardware adds WIN\_ORIGIN before the BRAM, and reads in an invalid slot return 0 (D14). | Write updates all four copies. Reads come from copy 0. |
+| 0x2000\_0000 | World window, one byte per block, index = (y × 64 + z) × 64 + x in window-relative coordinates. Low 4 bits = type. Hardware adds WIN\_ORIGIN before the BRAM, and reads in an invalid slot return 0 (D14). | Write updates both copies (D17). Reads come from copy 0. |
 | 0x3000\_0000 | Textures, one byte per texel | Read / write |
 | 0x4000\_0000 | Back framebuffer, one byte per pixel, stride always 320 | Read / write |
 | 0x5000\_0000 | MMIO (table below) | Read / write |
 | 0x6000\_0000 | Output palette, 256 entries of RGB444 | Write |
+| 0x7000\_0000 | GPU memory, 68 KB (0x7000\_0000 to 0x7001\_0FFF): the tile rasterizer's mesh pages and per-tile command lists (D17). Offsets at or above 0x1\_1000 read 0 and drop writes. | Read / write |
+| 0x8000\_0000 to 0xF000\_0000 | Unmapped | Loads return 0, stores are dropped, no error |
 | Not mapped | DDR3, 256 MB, chunks only (D14) | Only through the chunk engine (MMIO 0x2C to 0x3C) |
 
 Data memory layout
@@ -484,7 +488,7 @@ At any hour the question is "what's the best stage that works right now," never 
 | Divergence or masking bugs | DIVERGE errors or wrong pixels on the simulator | Debug one 8-pixel group with a trace. Replace GPU\_IF with `sel()`. |
 | Multi-cycle too slow | Under 5 fps on the simulator's cycle estimate | Drop textures to flat colors, cap ray steps lower, shrink the view |
 | VTRACE late or broken | Fails its own testbench by hour 11 | Ship software DDA at 160×120 |
-| Four world copies don't fit or close timing | Over 135 BRAM or negative slack | Two copies, or a 32³ world |
+| Two world copies (D17) plus GPU memory don't fit or close timing | Over 135 BRAM or negative slack | Shrink GPU memory (fewer mesh pages), or a 32³ world |
 | Vivado builds eat the night | More than 2 builds an hour | Debug in Verilator only. Program changes go through updatemem, not rebuilds. |
 | Game on the chip runs late | Not playable by hour 5 | Show the kernel with a scripted camera path while Kennedy finishes the game. Stage 1 still goes ahead. |
 | Bennett's column is too big | Toolchain not done by hour 3 | Kennedy takes the simulator. Bennett keeps the toolchain and Verilator. |
