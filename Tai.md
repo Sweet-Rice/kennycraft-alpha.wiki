@@ -367,7 +367,7 @@ int32_t  t = VGET(1);
 | Region | Size | BRAM36 | Notes |
 | --- | --- | --- | --- |
 | Instruction memory | 32 KB | 8 | Initialized from kc\_imem.hex |
-| Data memory | 32 KB | 8 | Camera, game state, 1/x table, chunk bitmap, lane stacks |
+| Data memory | 32 KB | 8 | Camera, game state, 1/x table, arena, lane stacks (chunk tags live in DDR3, D19) |
 | World window × 2 copies (D17) | 64 KB each (4 bits × 131,072 blocks) | 32 | Copy n serves lanes 4n to 4n + 3. Holds 4 × 4 chunks (D14). |
 | GPU memory (D17) | 68 KB | 17 | Tile rasterizer mesh pages and command lists, 0x7000\_0000 |
 | Framebuffer × 2 | 76,800 B each | 38 | Dual-clock |
@@ -382,7 +382,7 @@ int32_t  t = VGET(1);
 
 | Build | LUTs | FFs | BRAM36 | DSP | Fmax | Date |
 | --- | --- | --- | --- | --- | --- | --- |
-| Stage 0 |  |  |  |  |  |  |
+| Stage 0 | 6,467 | 5,265 | 109.5 | 4 | 50 MHz core (WNS +4.59 ns, about 65 MHz), 25 MHz pixel | Nov 7 (PR #21, build 2f2d53) |
 | Stage 1 |  |  |  |  |  |  |
 | Stage 2 |  |  |  |  |  |  |
 
@@ -442,8 +442,8 @@ One chunk LOAD is limited by BRAM writes at 4 bits per port per cycle. 8,192 blo
 
 ### Gate
 
-- [ ] Standalone DDR3 test design calibrates and passes on the board
-- [ ] chunk\_engine with ddr\_model passes t\_chunk\_roundtrip, t\_slot\_valid and t\_ring in Verilator
-- [ ] Merged into top by hour 5
+- [x] Standalone DDR3 test design calibrates and passes on the board
+- [x] chunk\_engine with ddr\_model passes t\_chunk\_roundtrip, t\_slot\_valid and t\_ring in Verilator
+- [x] Merged into top by hour 5
 
 If the standalone test isn't passing by hour 6, cut it (D14). The chunk manager then generates chunks procedurally through the same API, and the game doesn't notice.

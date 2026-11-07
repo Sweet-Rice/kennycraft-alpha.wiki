@@ -115,7 +115,7 @@ void     window_origin(int corner_x, int corner_z);   /* multiples of 16 */
 
 1. The wanted window is the 4 × 4 chunks centered nearest the player, starting at chunk round((p − 32) / 16) on each axis. The player then always sits 24 to 40 blocks from every window edge.
 2. For each slot holding the wrong chunk, clear its valid bit, and queue `chunk_store` if it's dirty.
-3. If the new chunk was generated before (bitmap in data memory, 8 KB), queue `chunk_load`. If not, generate it straight into the window and mark it generated and dirty.
+3. Queue `chunk_load` for the new chunk. When it lands, check its DDR3 tag (D19). If the tag matches, it was stored before: put its tag cells back to bedrock. If not, generate it straight into the window and mark it dirty. Tags are only written while the slot's SLOT\_VALID bit is clear, just before its `chunk_store`.
 4. When a load's ticket is done, set that slot valid. When the whole new edge is in, call `window_origin()`.
 5. Generating a never-seen chunk costs about 8 ms, so the manager generates at most one per frame.
 

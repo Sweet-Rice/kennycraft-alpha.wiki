@@ -273,7 +273,7 @@ void game_frame(void) {
 
 ### DMEM math
 
-The DMEM region in kc.ld is 0x5F00, about 23.75 KB. The 1/x table takes 4 KB, the arena 8 KB and the chunk-generated bitmap 8 KB (D14), which leaves about 3.75 KB for everything else in .data, .rodata and .bss. If that runs out, shrink the arena to 4 KB first. Check kc.map after every build.
+The DMEM region in kc.ld is 0x5F00, about 23.75 KB. The 1/x table takes 4 KB and the arena 8 KB, which leaves about 11.75 KB for everything else in .data, .rodata and .bss (the 8 KB chunk-generated bitmap was replaced by DDR3 chunk tags, D19). If that runs out, shrink the arena to 4 KB first. Check kc.map after every build.
 
 ### Checklist
 
