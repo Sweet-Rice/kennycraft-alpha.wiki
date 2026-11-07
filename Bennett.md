@@ -107,13 +107,14 @@ static inline int32_t sel(uint32_t c, int32_t a, int32_t b) {   /* branchless c 
 ### Linker script (kc.ld)
 
 ```
+ENTRY(_start)
 MEMORY {
   IMEM   (rx) : ORIGIN = 0x00000000, LENGTH = 32K
   DMEM   (rw) : ORIGIN = 0x10000100, LENGTH = 0x5F00
   GPUMEM (rw) : ORIGIN = 0x70000000, LENGTH = 0x11000
 }
 SECTIONS {
-  .text   : { *(.text.start) *(.text*) } > IMEM
+  .text   : { KEEP(*(.text.start)) *(.text*) } > IMEM
   .rodata : { *(.rodata*) *(.srodata*) } > DMEM
   .data   : { *(.data*) *(.sdata*) }   > DMEM
   .bss    : {
@@ -126,10 +127,11 @@ SECTIONS {
     __bss_end = .;
   } > DMEM
   .gpumem (NOLOAD) : { *(.gpumem*) } > GPUMEM
+  /DISCARD/ : { *(.note*) }
 }
 ```
 
-`.rodata` and small read-only data (`.srodata`) go in data memory because instruction memory isn't readable by loads. Both memory images are loaded when the FPGA is configured, so initialized data (`.data`, `.sdata`) requires no copying at startup. Stacks sit above 0x1000\_6000 and aren't in the linker script. `.bss` and small BSS (`.sbss`) are 4-byte aligned and zero-initialized at startup by `crt0.S` from `__bss_start` to `__bss_end`. `.gpumem` is the 68 KB GPU memory at 0x7000\_0000 (D17): the rasterizer puts its mesh pages and command lists there with `__attribute__((section(".gpumem")))`. It is NOLOAD, so it is not in either hex image, and its contents are undefined until the game writes them.
+`.rodata` and small read-only data (`.srodata`) go in data memory because instruction memory isn't readable by loads. Both memory images are loaded when the FPGA is configured, so initialized data (`.data`, `.sdata`) requires no copying at startup. Stacks sit above 0x1000\_6000 and aren't in the linker script. `.bss` and small BSS (`.sbss`) are 4-byte aligned and zero-initialized at startup by `crt0.S` from `__bss_start` to `__bss_end`. `.gpumem` is the 68 KB GPU memory at 0x7000\_0000 (D17): the rasterizer puts its mesh pages and command lists there with `__attribute__((section(".gpumem")))`. It is NOLOAD, so it is not in either hex image, and its contents are undefined until the game writes them. The RISC-V GCC links with `--gc-sections` and `--build-id` by default, so `ENTRY` and `KEEP` hold the startup code and the build-id note is discarded rather than placed ahead of `.text` at address 0.
 
 ### Startup (crt0.S)
 
