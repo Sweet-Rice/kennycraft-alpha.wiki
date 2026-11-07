@@ -16,10 +16,11 @@ The core runs RV32I + Zmmul plus 12 custom instructions in three opcode spaces. 
 | FENCE, FENCE.I | No-op |
 | ECALL, EBREAK, every CSR instruction | Illegal (there is no Zicsr) |
 | Misaligned load or store (LW/SW not 4-aligned, LH/LHU/SH not 2-aligned) | Illegal |
-| Fetch outside instruction memory | Illegal |
+| Fetch outside instruction memory, or from a PC that is not 4-aligned | Illegal |
 | Load or store to an unmapped region (address bits 31:28 = 0x7 to 0xF) | Loads return 0, stores are dropped, no error |
+| Anything else: every opcode, funct3 or funct7 this section does not define (including 16-bit compressed words) | Illegal (D16) |
 
-"Illegal" always means set ERR.ILLEGAL, latch the PC into ERR\_PC and halt until reset.
+"Illegal" always means set ERR.ILLEGAL, latch the PC into ERR\_PC and halt until reset. Reset clears ERR and ERR\_PC.
 
 ### Custom instruction formats
 
@@ -43,9 +44,9 @@ R-type fields are funct7 \[31:25\] · rs2 \[24:20\] · rs1 \[19:15\] · funct3 \
 ### Illegal custom encodings
 
 - custom-0 (0x0B) with funct3 010 or 100, or funct7 ≠ 0.
-- custom-1 (0x2B) with funct3 011 to 111, VTRACE with funct7 ≠ 0, or VGET with funct7 ≥ 2 (field 2 is reserved for the fog stretch).
+- custom-1 (0x2B) with funct3 011 to 111, VSET with funct7 ≥ 8, VTRACE with funct7 ≠ 0, or VGET with funct7 ≥ 2 (field 2 is reserved for the fog stretch).
 - custom-2 (0x5B) with funct3 011 to 111.
-- Any custom instruction in a build where its unit is absent (custom-1 before Stage 2).
+- Any custom instruction in a build where its unit is absent (custom-1 before Stage 2, custom-2 before the divergence stack lands in Stage 1).
 
 ### Width with LANES < 8
 

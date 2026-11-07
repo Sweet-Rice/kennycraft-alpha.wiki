@@ -83,6 +83,7 @@ Walk around generated terrain, break and place textured blocks, then point at th
 | D13 | Nov 6 | The exact encodings and masking rules in Tai\_2 sections 1 and 2 are part of Interfaces v1.0. Divergence uses skip-on-empty jumps (answers Q6). | The opcode tables alone left mask-0, MMIO and illegal cases open, and the simulator and RTL have to agree on every one. | Tai | ☐ T ☐ K ☐ B |
 | D14 | Nov 7 | DDR3 is the chunk store, built in Stage 0. Its 256 MB holds a 4,096 × 32 × 4,096 world as 65,536 chunks of 16 × 32 × 16 blocks, and the chunk engine is the only thing that touches it. The BRAM world becomes a 4 × 4-chunk window around the player. If the MIG controller isn't calibrating on the board by hour 6, chunks come from procedural generation through the same API. | Kennedy wants a big, persistent world. The renderer keeps 1-cycle BRAM reads, so DDR3 latency never reaches VTRACE, and the window plus chunk manager are needed for any big world anyway. | Tai | ☐ T ☐ K ☐ B |
 | D15 | Nov 7 | Rendering is tile-based and image-order. The kernel walks the screen in 8 × 8-pixel tiles, and each pass of the 8 lanes shades a 4 × 2 block. The world is loaded in chunks (D14). No hardware cache. The renderer only ever reads the BRAM window, and the CPU decides what is in it. | Compact blocks send rays in similar directions, so lanes finish together and fewer sit idle. Ray tracing needs no rasterizer and no depth buffer, and the chunk window keeps DDR3 latency away from VTRACE. | Tai | ☐ T ☐ K ☐ B |
+| D16 | Nov 7 | Every encoding Tai\_2 section 1 does not explicitly define is illegal: other opcodes (including 16-bit compressed words), reserved funct3/funct7 values, VSET with funct7 ≥ 8, and a fetch from a PC that is not 4-aligned. Reset clears ERR and ERR\_PC. (CR1) | One rule with no gaps for the RTL, the simulator and the tests. An error halts until reset, so nothing needs ERR to survive it. | Tai | ☑ T ☐ K ☐ B |
 
 ### What changed from Kenny's Nov 4 plan
 
@@ -116,7 +117,7 @@ So nobody has to diff it by hand.
 
 | # | Date | Requested by | Change | Reason | T | K | B |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-|  |  |  |  |  |  |  |  |
+| CR1 | Nov 7 | Tai | Tai\_2 section 1: anything not explicitly defined is illegal (D16). Interfaces, MMIO: ERR and ERR\_PC clear on reset. | Spec gaps found while building P0 and P2 | ☑ |  |  |
 
 ## Stages
 
@@ -282,7 +283,7 @@ MMIO at 0x5000\_0000
 | 0x10 | UART\_RX | R | Next byte from the RX FIFO |
 | 0x14 | UART\_STATUS | R | Bit 0 RX byte available · bit 1 TX busy |
 | 0x18 | UART\_TX | W | Send one byte |
-| 0x1C | ERR | R, write 1 to clear | Bit 0 DIVERGE · bit 1 DIVSTACK · bit 2 ILLEGAL instruction |
+| 0x1C | ERR | R, write 1 to clear, cleared by reset | Bit 0 DIVERGE · bit 1 DIVSTACK · bit 2 ILLEGAL instruction |
 | 0x20 | ERR\_PC | R | PC of the instruction that raised the error |
 | 0x24 | LEDS | W | Board LEDs |
 | 0x28 | FB\_MODE | R / W | 0 = 320×240 · 1 = 160×120 (top-left quadrant, scaled ×4) |
