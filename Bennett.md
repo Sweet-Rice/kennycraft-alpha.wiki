@@ -1,15 +1,15 @@
 # Bennett
 
-Toolchain, simulator, Verilator. Owner · Bennett.
+Toolchain, Verilator harness. Owner · Bennett.
 
 ## My stages
 
 | Stage | Builds | Done when | Needs first |
 | --- | --- | --- | --- |
-| Stage 0 · one lane, the whole game | GCC, kc.ld, crt0, the ELF-to-hex script and make board by hour 2. Then the simulator with RV32I, every custom instruction and the chunk engine model by hour 4, and the Verilator harness on Tai's RTL. | make board works by hour 2. Custom instructions in the simulator by hour 5. | Interfaces v1.0. Tai's top module ports. |
-| Stage 1 · eight lanes | Per-instruction test programs, each with a make vl target. tracediff and make check. | Every t\_ test passes on the simulator and in Verilator. | Opcode tables in Interfaces v1.0. |
-| Stage 2 · VTRACE | VTRACE model in the simulator. Regression on every RTL change. | Simulator and board agree on VTRACE frames. | VTRACE port list. |
-| Pipelined core | tracediff of the pipelined core against the multi-cycle core. | Traces match on every test and on a replayed play session. | The agent's core building in Verilator. |
+| Stage 0 · one lane, the whole game | GCC, kc.ld, crt0, the ELF-to-hex script and make board by hour 2. Then the Verilator chip harness (sole simulator) on Tai's RTL, self-checking tests, and fixture bring-up. | make board works by hour 2. Verilator chip harness runs Stage 0 RTL by hour 5. | Interfaces v1.0. Tai's top module ports. |
+| Stage 1 · eight lanes | Per-instruction self-checking test programs (sw/tests/), each runnable in Verilator. tracediff and make check. | Every t\_ test passes as self-checking in Verilator. | Opcode tables in Interfaces v1.0. |
+| Stage 2 · VTRACE | Verilator regression on every RTL change with VTRACE. | Verilator and board agree on VTRACE frames. | VTRACE port list. |
+| Pipelined core | tracediff of the pipelined core against the multi-cycle core. | Traces match on every self-checking test and on a replayed play session, noting timing differences from differing CPI in MMIO polling or CYCLES reads. | The agent's core building in Verilator. |
 | Stage 3 · stretch | Regression on every stretch build. Backup demo video. | make check is green on whatever ships. | The stretch RTL. |
 
 ## Bennett's role
@@ -17,12 +17,11 @@ Toolchain, simulator, Verilator. Owner · Bennett.
 Bennett owns the bench that every stage is judged against. When Tai and Kennedy disagree about a pixel, Bennett's tools say who is right.
 
 - **Toolchain.** GCC, gpu.h, kc.ld, crt0, the Makefile and the two hex images.
-- **Instruction simulator.** The reference for everything from Stage 1 on (Toolchain & Simulator section below).
-- **Verilator harness.** Runs Tai's RTL on the same hex images, writes a PNG per frame, prints traces, and replays key files (Toolchain & Simulator section below).
-- **Regression.** Per-instruction tests, golden camera shots, and make check, which has to pass before every make board.
-- **Agent checks.** The trace comparison that decides whether the pipelining agent's core is correct.
+- **Verilator harness (sole simulator).** Runs Tai's RTL on the same hex images, shows the display live in an SDL3 window, writes a PNG per frame, prints traces, and replays key files. There is no separate C++ instruction simulator (D18); note the deliberate loss of an independent instruction oracle.
+- **Regression.** Per-instruction self-checking tests (sw/tests/), golden camera shots (plain C vs Verilator), and make check, which has to pass before every make board.
+- **Agent checks.** The trace comparison (tracediff) that decides whether the pipelining agent's core matches the multi-cycle core.
 
-## Toolchain & Simulator
+## Toolchain & Verilator Simulation
 
 **Owner · Bennett · Status · Draft**
 
@@ -99,7 +98,8 @@ static inline uint32_t vtrace(uint32_t max_steps) {
 /* ---- helpers ---- */
 static inline int32_t sel(uint32_t c, int32_t a, int32_t b) {   /* branchless c ? a : b */
     int32_t m = -(int32_t)(c != 0);
-    return (a & m) | (b & ~m);
+    asm("" : "+r"(m));
+    return b ^ ((a ^ b) & m);
 }
 #define gpu_keep(x) asm volatile("" : "+r"(x))   /* pin a value before a mask change */
 ```
@@ -114,14 +114,22 @@ MEMORY {
 }
 SECTIONS {
   .text   : { *(.text.start) *(.text*) } > IMEM
-  .rodata : { *(.rodata*) } > DMEM
-  .data   : { *(.data*) }   > DMEM
-  .bss    : { __bss_start = .; *(.bss*) *(COMMON) __bss_end = .; } > DMEM
+  .rodata : { *(.rodata*) *(.srodata*) } > DMEM
+  .data   : { *(.data*) *(.sdata*) }   > DMEM
+  .bss    : {
+    . = ALIGN(4);
+    __bss_start = .;
+    *(.bss*)
+    *(.sbss*)
+    *(COMMON)
+    . = ALIGN(4);
+    __bss_end = .;
+  } > DMEM
   .gpumem (NOLOAD) : { *(.gpumem*) } > GPUMEM
 }
 ```
 
-`.rodata` goes in data memory because instruction memory isn't readable by loads. Both memory images are loaded when the FPGA is configured, so nothing needs copying at startup. Stacks sit above 0x1000\_6000 and aren't in the linker script. `.gpumem` is the 68 KB GPU memory at 0x7000\_0000 (D17): the rasterizer puts its mesh pages and command lists there with `__attribute__((section(".gpumem")))`. It is NOLOAD, so it is not in either hex image, and its contents are undefined until the game writes them.
+`.rodata` and small read-only data (`.srodata`) go in data memory because instruction memory isn't readable by loads. Both memory images are loaded when the FPGA is configured, so initialized data (`.data`, `.sdata`) requires no copying at startup. Stacks sit above 0x1000\_6000 and aren't in the linker script. `.bss` and small BSS (`.sbss`) are 4-byte aligned and zero-initialized at startup by `crt0.S` from `__bss_start` to `__bss_end`. `.gpumem` is the 68 KB GPU memory at 0x7000\_0000 (D17): the rasterizer puts its mesh pages and command lists there with `__attribute__((section(".gpumem")))`. It is NOLOAD, so it is not in either hex image, and its contents are undefined until the game writes them.
 
 ### Startup (crt0.S)
 
@@ -150,24 +158,20 @@ _start:
 
 One make turns crt0.S, game.c and kernel.c into kc.elf, plus kc.dis (disassembly), kc.map, and two memory images. kc\_imem.hex holds .text and kc\_dmem.hex holds .rodata and .data, one 32-bit word per line in $readmemh format (objcopy to binary, then a 20-line Python script). Check `kc.dis` for branches inside the kernel's lane code.
 
-### Instruction simulator
+### Simulation contract (Verilator only)
 
-C++, runs the same ELF. It is the reference everyone else is checked against.
+Per decision D18 (Nov 7), there is no separate C++ instruction simulator (`sim/` is not built, and there is no `make sim`). The Verilated RTL model (`kcvl`) is the sole runnable simulator.
 
-- [ ] State. PC, mask, 8 × 32 registers, divergence stack, every memory region from the map.
-- [ ] Executes RV32I + Zmmul + all custom instructions with the exact encodings, masking rules and illegal cases in Tai\_2 sections 1 and 2.
-- [ ] MMIO. UART RX from a file or stdin, UART TX to the terminal, FB\_SWAP dumps the front buffer to a PNG. The chunk registers (0x2C to 0x3C) copy chunks between a sparse 256 MB DDR3 array and the window after a configurable delay, with WIN\_ORIGIN and SLOT\_VALID applied to every world access (D14).
-- [ ] Uniform-branch and divergence-stack errors halt and print every lane's operands.
-- [ ] Cycle estimate using the CPU Core section's CPI table (Tai tab), so frame-rate numbers exist before hardware does.
-- [ ] Trace mode. One line per retired instruction, `pc instr mask lane:rd=value ...`. Verilator prints the same format and a script reports the first mismatch.
-- [ ] Optional. SDL3 window and keyboard, so the whole game is playable on the simulator.
+- **Reference strategy.** Correctness relies on self-checking ISA assembly tests (`sw/tests/`), golden camera frame diffs against Kennedy's plain C reference renderer, and instruction trace comparisons (`tracediff.py`) between multi-cycle and pipelined cores.
+- **Deliberate loss.** Dropping the separate instruction simulator means there is no independent instruction oracle during early bring-up; all custom instructions rely on actual RTL stage availability (currently P4 lanes and standalone P6 VTRACE are available, with P5 divergence stack and P7 VTRACE core integration pending). Bugs present in both the RTL and self-checking test assumptions will not be flagged by an external reference model; agreement between RTL and C reference frames is the primary check. (Do not claim goldens are already approved or all RTL passes.)
+- **Timing & raw tracediff.** Raw tracediff is required for trace equivalence, but differing CPI across implementations (e.g. multi-cycle vs pipelined) means MMIO polling loops (such as UART status or FB_SWAP polling) and reads of the CYCLES counter can legitimately execute different numbers of iterations or observe different cycle counts. Key replay alone does not eliminate these timing differences. Raw tracediff acceptance requires inspecting and understanding timing-induced differences rather than claiming an automatic normalize-to-green.
 
 ### Verilator harness
 
 - Owner Bennett. Verilator compiles Tai's SystemVerilog top (minus the MMCM and VGA pins) into a C++ model that runs on a laptop.
-- Loads the same kc\_imem.hex and kc\_dmem.hex the board uses, so every rung runs the identical program. MIG can't be simulated in Verilator, so the harness builds with ddr\_model.sv behind the same chunk engine.
-- Runs a set number of frames and writes the back framebuffer to a PNG at every FB\_SWAP, in the same format as the simulator.
-- Prints the trace format from the simulator section. tracediff.py reports the first instruction where Verilator and the simulator disagree, with every lane's registers.
+- Loads the same kc_imem.hex and kc_dmem.hex the board uses, so every rung runs the identical program. MIG can't be simulated in Verilator, so the harness builds with ddr_model.sv behind the same chunk engine.
+- Runs a set number of frames and writes the back framebuffer to a PNG at every FB_SWAP.
+- Prints the retired-instruction trace format: pc, instr, mask, and lane:rd=value for active lanes. tracediff.py compares retired traces between the multi-cycle core and the pipelined core, reporting the first instruction where they disagree.
 - Key input comes from a replay file (frame number, key byte), so a bug reproduces the same way every run.
 - Optional VCD waveform dump for a window of cycles around the first mismatch, so Tai can open it in GTKWave without rerunning.
 - Optional live mode with an SDL3 window and keyboard, running the real RTL at whatever speed Verilator manages.
@@ -176,9 +180,8 @@ C++, runs the same ELF. It is the reference everyone else is checked against.
 ### Make targets
 
 ```
-make sim     # instruction simulator, PNG per frame, cycle estimate
-make vl      # Verilator, PNG per frame, trace, diff against make sim
-make check   # every t_ test plus golden camera shots on plain C, sim and Verilator, fails on the first mismatch
+make vl      # Verilator chip simulator (kcvl), SDL3 window / headless, PNG per frame, trace
+make check   # every self-checking t_ test plus golden camera shots on plain C and Verilator, fails on first mismatch
 make board   # updatemem into the last bitstream, then program the Arty
 make keys    # kc.py, forwards key bytes, prints UART_TX debug text
 ```
@@ -227,7 +230,7 @@ uint32_t arena_high_water(void) { return arena_peak; }
 static void arena_panic(uint32_t bytes) {
     (void)bytes;
     *(volatile uint32_t *)0x50000024 = 0xA;   /* LEDS pattern 1010 */
-    for (;;) { }                              /* jump-to-self, the simulator halts here */
+    for (;;) { }                              /* jump-to-self, the Verilator harness halts here */
 }
 #else
 #include <stdio.h>
@@ -262,7 +265,7 @@ void game_frame(void) {
 
 - Laptop build. arena\_panic() prints the request size and the peak, then aborts.
 - Chip build (compiled with -DKC\_CHIP). arena\_panic() lights LEDS pattern 1010 and spins.
-- Simulator. Halts on any jump-to-self and prints the PC, which catches this and the end of main().
+- Verilator harness. Halts on two consecutive retires at the same PC with instruction 0x0000006f (jump-to-self) and prints the PC, which catches this and the end of main().
 - Link time. The arena is in .bss, so it counts against DMEM. If .data, .rodata and .bss together pass the DMEM length in kc.ld, the build fails.
 - Peak tracking. arena\_high\_water() reports the most ever used. Print it on the laptop and send it over UART on the chip. Keep the peak under 6 KB for headroom.
 
@@ -274,6 +277,6 @@ The DMEM region in kc.ld is 0x5F00, about 23.75 KB. The 1/x table takes 4 KB, th
 
 - [ ] Bennett · arena.h and arena.c in the repo, both builds compile
 - [ ] Bennett · -DKC\_CHIP in the chip build only
-- [ ] Bennett · simulator halts on jump-to-self and prints the PC
+- [ ] Bennett · Verilator harness halts on jump-to-self and prints the PC
 - [ ] Kennedy · scratch buffers moved from locals to arena\_alloc()
 - [ ] Kennedy · arena\_high\_water() printed once per second on the laptop build

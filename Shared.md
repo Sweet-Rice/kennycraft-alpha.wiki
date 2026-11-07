@@ -8,7 +8,7 @@ Nov 6, 2026 · @tai
 
 HackUTD 2026 Zero Day · Nov 7–8 · 24 hours
 
-Team · Tai (CPU/GPU hardware) · Kennedy (engine, game, look) · Bennett (toolchain, simulator, Verilator, build and test)
+Team · Tai (CPU/GPU hardware) · Kennedy (engine, game, look) · Bennett (toolchain, Verilator harness, build and test)
 
 ### How we use this doc
 
@@ -35,7 +35,7 @@ KennyCraft is a voxel sandbox game running entirely on one Arty A7-100T. A SIMD 
 
 ### Engineering principle
 
-**Multi-cycle first, pipeline later.** Every unit (CPU, SIMD core, VTRACE) is built multi-cycle until it renders correct pixels and matches the simulator. Warp divergence and lane masking are the genuinely new problems this weekend, so we solve them on the simplest possible datapath instead of fighting hazards, forwarding and flushes at the same time. Pipelining is a performance upgrade we earn after things work.
+**Multi-cycle first, pipeline later.** Every unit (CPU, SIMD core, VTRACE) is built multi-cycle until it renders correct pixels (matching Kennedy's plain C reference renderer and passing self-checking ISA tests in Verilator; D18). Warp divergence and lane masking are the genuinely new problems this weekend, so we solve them on the simplest possible datapath instead of fighting hazards, forwarding and flushes at the same time. Pipelining is a performance upgrade we earn after things work.
 
 ### Staged targets
 
@@ -53,7 +53,7 @@ The game runs on the chip from Stage 0, so every later stage is a frame rate upg
 
 ### The 60-second demo
 
-Walk around generated terrain, break and place textured blocks, then point at the board and say "this is the whole computer." Show the resource report and the simulator vs hardware pixel match.
+Walk around generated terrain, break and place textured blocks, then point at the board and say "this is the whole computer." Show the resource report and the Verilator simulation vs hardware pixel match.
 
 ### Scope rules
 
@@ -68,7 +68,7 @@ Walk around generated terrain, break and place textured blocks, then point at th
 
 | # | Date | Decision | Why | Owner | Acked |
 | --- | --- | --- | --- | --- | --- |
-| D1 | Nov 6 | Multi-cycle everywhere first (CPU, SIMD core, VTRACE v1). Pipeline only after Stage 1 matches the simulator. | Divergence and masking are the new hard problems. Debugging them next to hazards and forwarding doubles the bug surface. Multi-cycle also makes serialized loads and stalls trivial. | Tai | ☐ T ☐ K ☐ B |
+| D1 | Nov 6 | Multi-cycle everywhere first (CPU, SIMD core, VTRACE v1). Pipeline only after Stage 1 passes all self-checking tests and renders golden pixels in Verilator. | Divergence and masking are the new hard problems. Debugging them next to hazards and forwarding doubles the bug surface. Multi-cycle also makes serialized loads and stalls trivial. | Tai | ☐ T ☐ K ☐ B |
 | D2 | Nov 6 | The GPU programming model is custom RISC-V instructions called from C. No Vulkan layer. | Stock GCC works today. A Vulkan-shaped API is not buildable in 24 hours. | All | ☐ T ☐ K ☐ B |
 | D3 | Nov 6 | Hardware divergence stack (DIF / DELSE / DENDIF) and a divergent-branch detector, both in Stage 1 | Per-lane `if` in C has to be safe. The detector turns silent wrong pixels into a loud error with a PC. | Tai | ☐ T ☐ K ☐ B |
 | D4 | Nov 4 | Q16.16 fixed point in int32 everywhere | No FPU on the chip | Kennedy | ☐ T ☐ K ☐ B |
@@ -76,15 +76,16 @@ Walk around generated terrain, break and place textured blocks, then point at th
 | D6 | Nov 6 | Stage 2 targets 160×120. 320×240 waits for pipelining. | Multi-cycle frame math in the GPU Core section (Tai tab) | Tai | ☐ T ☐ K ☐ B |
 | D7 | Nov 6 | The core is one SystemVerilog design parameterized by `LANES`. Stage 0 is `LANES = 1`. | One codebase. Stage 1 starts as a parameter change, not a rewrite. | Tai | ☐ T ☐ K ☐ B |
 | D8 | Nov 6 | No bootloader. The program is compiled into instruction and data memory with $readmemh, and program changes reach the board through updatemem. UART carries only key bytes and debug text. | Takes out the hardest failure to debug on the board, a chip that silently never boots. updatemem swaps memory contents into an existing bitstream in seconds, so program changes still skip a full Vivado build. | Tai | ☐ T ☐ K ☐ B |
-| D9 | Nov 6 | Bennett owns the toolchain, the instruction simulator, the Verilator harness and make check. Kennedy iterates on plain C and the simulator, and reaches the board only through make board. | The bootloader and driver work is gone. The bench every stage is checked against is the most useful piece to own without deep RTL or renderer knowledge, and Kennedy never waits on a Vivado build. | All | ☐ T ☐ K ☐ B |
+| D9 | Nov 6 (amended Nov 7) | Bennett owns the toolchain, the Verilator chip harness and make check. Kennedy iterates on plain C (laptop) and Verilator (make vl), and reaches the board only through make board. The separate C++ instruction simulator is dropped (D18, CR3). | The bootloader and driver work is gone. The Verilated RTL is the sole simulator, avoiding duplicate development, and Kennedy never waits on a Vivado build. | All (amended Tai) | ☑ T ☐ K ☐ B |
 | D10 | Nov 6 | VTRACE and pipelining are built in parallel by two agent sessions, starting at hour 5 and hour 10. The VTRACE agent only touches vtrace.sv and its testbench, against the frozen port list. The pipelining agent only touches the core and treats VTRACE as a stall. Tai integrates both. | Pulls VTRACE to hour 12 and a pipelined core to about hour 15 without two edits colliding in the core's control logic. Each agent has its own check (fixed-ray testbench, trace match against the multi-cycle core). | Tai | ☐ T ☐ K ☐ B |
 | D11 | Nov 6 | Build on Tai's existing RV32I core and credit it in the README as "inspired by" (answers Q1). | It is the Stage 0 baseline. Rewriting it would cost the hour 3 kernel frame. | Tai | ☐ T ☐ K ☐ B |
 | D12 | Nov 6 | Tai owns VTRACE. The VTRACE agent writes the RTL and its testbench (D10) and Tai integrates it (answers Q3). | Bennett's column is the bench, and Kennedy's is the engine. VTRACE is RTL that plugs into Tai's core. | Tai | ☐ T ☐ K ☐ B |
-| D13 | Nov 6 | The exact encodings and masking rules in Tai\_2 sections 1 and 2 are part of Interfaces v1.0. Divergence uses skip-on-empty jumps (answers Q6). | The opcode tables alone left mask-0, MMIO and illegal cases open, and the simulator and RTL have to agree on every one. | Tai | ☐ T ☐ K ☐ B |
+| D13 | Nov 6 | The exact encodings and masking rules in Tai\_2 sections 1 and 2 are part of Interfaces v1.0. Divergence uses skip-on-empty jumps (answers Q6). | The opcode tables alone left mask-0, MMIO and illegal cases open, and the Verilator testbench and RTL have to agree on every one. | Tai | ☐ T ☐ K ☐ B |
 | D14 | Nov 7 | DDR3 is the chunk store, built in Stage 0. Its 256 MB holds a 4,096 × 32 × 4,096 world as 65,536 chunks of 16 × 32 × 16 blocks, and the chunk engine is the only thing that touches it. The BRAM world becomes a 4 × 4-chunk window around the player. If the MIG controller isn't calibrating on the board by hour 6, chunks come from procedural generation through the same API. | Kennedy wants a big, persistent world. The renderer keeps 1-cycle BRAM reads, so DDR3 latency never reaches VTRACE, and the window plus chunk manager are needed for any big world anyway. | Tai | ☐ T ☐ K ☐ B |
 | D15 | Nov 7 | Rendering is tile-based and image-order. The kernel walks the screen in 8 × 8-pixel tiles, and each pass of the 8 lanes shades a 4 × 2 block. The world is loaded in chunks (D14). No hardware cache. The renderer only ever reads the BRAM window, and the CPU decides what is in it. | Compact blocks send rays in similar directions, so lanes finish together and fewer sit idle. Ray tracing needs no rasterizer and no depth buffer, and the chunk window keeps DDR3 latency away from VTRACE. | Tai | ☐ T ☐ K ☐ B |
 | D16 | Nov 7 | Every encoding Tai\_2 section 1 does not explicitly define is illegal: other opcodes (including 16-bit compressed words), reserved funct3/funct7 values, VSET with funct7 ≥ 8, and a taken branch, JAL or JALR whose target is not 4-aligned. That last case halts at the branch or jump: ERR\_PC is its own PC and the target is never fetched. Reset clears ERR and ERR\_PC. (CR1) | One rule with no gaps for the RTL, the simulator and the tests. An error halts until reset, so nothing needs ERR to survive it. Trapping at the jump points ERR\_PC at the code that computed the bad target, as in standard RISC-V. | Tai | ☑ T ☐ K ☐ B |
 | D17 | Nov 7 | The world window keeps **two** BRAM copies instead of four. The freed BRAM pays for 68 KB of GPU memory at 0x7000\_0000 for Kennedy's tile rasterizer (mesh pages and per-tile command lists). The rasterizer is the software renderer for Stages 0 and 1. VTRACE stays the Stage 2 path, serving 4 lanes per cycle. Amends D15. (CR2) | The rasterizer runs 1.6 to 3× fewer instructions than the software ray tracer on most golden shots (`make compare`, PR #3), roughly 13 to 24 fps at Stage 1 instead of about 8. Two copies cost nothing before Stage 2, about 8% with VTRACE at 160×120 (32 vs 35 fps) and about 20% on the pipelined core at 320×240 (17 vs 21 fps). | Tai | ☑ T ☐ K ☐ B |
+| D18 | Nov 7 | Verilator is the sole runnable simulator; the separate C++ instruction simulator is dropped, and make sim is removed (reverses Q4, CR3). Verification relies on self-checking assembly tests (sw/tests/), plain C reference renderer golden frames, and cross-RTL traces (tracediff). Note deliberate loss: there is no independent instruction oracle for early RTL bring-up; all custom instructions rely on actual RTL stage availability (P4 lanes and standalone P6 VTRACE are merged, while P5 divergence stack and P7 core VTRACE integration remain pending). Differing CPI MMIO polling/CYCLES reads can legitimately change retire traces; replay alone does not eliminate timing differences, so raw tracediff acceptance requires inspecting timing deltas without normalize-to-green claims. Amends D9. | Eliminates duplicate simulator implementation under 24-hour hackathon constraints. Verilated RTL is the exact hardware model. | Bennett (approved Tai) | ☑ T ☐ K ☐ B |
 
 ### What changed from Kenny's Nov 4 plan
 
@@ -108,8 +109,8 @@ So nobody has to diff it by hand.
 | --- | --- | --- | --- | --- |
 | Q1 | Can we build on Tai's existing RV32I core? Email hello@hackutd.co or ask on Discord. If yes, make the repo public and credit it in the README. | Tai | Fri noon | Yes. Use it and credit it in the README as "inspired by" (D11). |
 | Q2 | Is the Pmod VGA arriving by Saturday? If not, build the resistor-ladder VGA. | Tai | Fri evening |  |
-| Q3 | Who owns VTRACE RTL? With the bootloader and driver gone, Bennett's column is the toolchain, simulator and Verilator harness (D9), plus the VTRACE testbench. Options for the RTL are Tai after Stage 1, or cut it to stretch. | All | Fri night | Tai. The VTRACE agent writes the RTL and testbench, Tai integrates (D10, D12). |
-| Q4 | Who writes the instruction simulator? Kennedy needs it first to run the kernel. Proposed · Bennett (D9). | All | Fri night | Bennett (D9). |
+| Q3 | Who owns VTRACE RTL? With the bootloader and driver gone, Bennett's column is the toolchain, Verilator harness (D9), plus the VTRACE testbench. Options for the RTL are Tai after Stage 1, or cut it to stretch. | All | Fri night | Tai. The VTRACE agent writes the RTL and testbench, Tai integrates (D10, D12). |
+| Q4 | Who writes the instruction simulator? Kennedy needs it first to run the kernel. Proposed · Bennett (D9). | All | Fri night | Closed Nov 7 (Tai): Dropped (D18, CR3). Verilator is the sole runnable simulator; no separate C++ instruction simulator is built. |
 | Q5 | Clocks. Proposal is 50 MHz core, 25 MHz pixel. Does the HDMI converter accept 25.0 MHz for 640×480? | Tai | Fri night |  |
 | Q6 | Divergence v1. Skip-on-empty jumps in DIF/DELSE, or plain predication only? | Tai + Bennett | Fri night | Skip-on-empty jumps, specified in Tai\_2 section 2 (D13). |
 | Q7 | Are all three of us accepted and RSVP'd in Harp? | Kennedy | Fri noon |  |
@@ -120,6 +121,7 @@ So nobody has to diff it by hand.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | CR1 | Nov 7 | Tai | Tai\_2 section 1: anything not explicitly defined is illegal (D16); a misaligned branch or jump target halts at the branch or jump's own PC. Interfaces, MMIO: ERR and ERR\_PC clear on reset. | Spec gaps found while building P0 and P2 | ☑ |  |  |
 | CR2 | Nov 7 | Tai | Memory map: 0x7000\_0000 becomes 68 KB of GPU memory, and unmapped is now 0x8 to 0xF. World window: two copies (D17). VTRACE port list: new parameter WORLD\_LATENCY = 2, so world\_data arrives 2 cycles after world\_addr (Tai tab, VTRACE). | Fit the tile rasterizer's memory on the chip | ☑ |  |  |
+| CR3 | Nov 7 | Bennett | Drop C++ instruction simulator and make sim: Verilator chip harness (kcvl) is the sole simulator. Self-checking assembly tests, Kennedy's plain C reference renderer golden frames, and cross-RTL traces replace the independent instruction oracle. All custom instructions rely on actual RTL stage availability. (D18, amends D9) | Avoid duplicate development under 24-hour hackathon constraints; Verilated RTL is the single runnable hardware model. | ☑ |  |  |
 
 ## Stages
 
@@ -127,7 +129,7 @@ So nobody has to diff it by hand.
 
 Who builds what in each stage, and what each person needs from the others before they can start. Every row in the handoff table is a promise. The person in the From column delivers it, and the work in the Unblocks column waits until they do.
 
-The split is built so nobody waits on the board. The one-lane game needs only plain C and the toolchain, so the simulator is off the critical path until Stage 1. Two agent sessions build VTRACE and the pipelined core in parallel (D10), and Tai integrates both.
+The split is built so nobody waits on the board. The one-lane game needs only plain C, the toolchain and the Verilator harness (D18). Two agent sessions build VTRACE and the pipelined core in parallel (D10), and Tai integrates both.
 
 ### Milestones
 
@@ -153,14 +155,14 @@ Sorted by when they're needed. If a row is late, the people in the Unblocks colu
 | Plain C renderer building for the chip | Kennedy | The first kernel frame on the board | Hour 2 |
 | Game loop building for the chip | Kennedy | The game on the board at hour 5 | Hour 4 |
 | Textures, palette and 1/x table as hex files | Kennedy | Tai's BRAM initialization | Hour 4 |
-| Chunk engine, DDR3 and chunk registers in the simulator | Bennett | Kennedy's chunk manager on the simulator | Hour 4 |
+| Chunk engine model (ddr_model.sv) and chunk registers in Verilator | Bennett | Kennedy's chunk manager in Verilator | Hour 4 |
 | DDR3 chunk store calibrated and passing its board test | Tai (DDR3 agent, P2b) | Chunk manager on the chip | Hour 5 (cut at hour 6) |
-| Simulator with every custom instruction | Bennett | Tai's Stage 1 ladder. Kennedy's 8-lane kernel. | Hour 5 |
+| Verilator harness and self-checking test suite with all custom instructions | Bennett | Tai's Stage 1 ladder. Kennedy's 8-lane kernel. | Hour 5 |
 | VTRACE port list confirmed | Tai | The VTRACE agent | Fri night (Interfaces v1.0) |
 | C reference for one ray | Kennedy | The VTRACE agent's testbench | Hour 6 |
 | make vl and tracediff.py | Bennett | Debugging Stage 1 without the board | Hour 6 |
 | Stage 1 green on the board | Tai | VTRACE integration. The pipelining agent. | Hour 10 |
-| VTRACE in the simulator | Bennett | Kennedy's VTRACE kernel | Hour 11 |
+| VTRACE support in Verilator harness | Bennett | Kennedy's VTRACE kernel | Hour 11 |
 | Pipelined core matching the multi-cycle trace | Pipelining agent and Bennett | Tai's integration | Hour 14 |
 
 ### Still open
@@ -182,7 +184,7 @@ Sorted by when they're needed. If a row is late, the people in the Unblocks colu
 - **Per-lane writes.** Normal instructions (ALU, loads, LUI, AUIPC, link register of JAL/JALR, LANEID, VTRACE, VGET) write rd only in active lanes.
 - **Uniform writes.** BALLOT and MASKGET write rd in every lane, active or not.
 - **Scalar lane.** When an instruction needs a single value (branch compare, JALR target, MASKSET, VTRACE step count) it reads the lowest active lane. If the mask is 0 it reads lane 0.
-- **Uniform branches.** BEQ/BNE/BLT/BGE/BLTU/BGEU and JALR must agree across all active lanes. If they don't, hardware sets `ERR.DIVERGE`, latches the PC into `ERR_PC`, and halts. The simulator does the same and prints every lane's operands.
+- **Uniform branches.** BEQ/BNE/BLT/BGE/BLTU/BGEU and JALR must agree across all active lanes. If they don't, hardware sets `ERR.DIVERGE`, latches the PC into `ERR_PC`, and halts. Verilator does the same and reports the faulting instruction and operands.
 - Divergent control flow goes through the divergence stack (if/else) or LMASK + BALLOT (loops).
 - **Loads and stores** use each lane's own address and are serialized across active lanes in order 0 → 7. If several lanes store to one address, the highest lane wins.
 - Game logic runs with mask = 0x01.
@@ -239,7 +241,7 @@ VTRACE result (rd, low 16 bits)
 
 **VGET fields** · 0 hit cell (packed like VSET field 0) · 1 t at hit (Q16.16)
 
-The start cell itself is never tested. A ray that leaves the world returns hit = 0.
+The start cell itself is never tested. A ray that leaves the world returns hit = 0. Per lead decision (#6), on a miss (hit = 0), face axis, face sign, block type, hit_cell, and t_hit are UNDEFINED; software and tests must only assert hit = 0 and steps taken. Full result and VGET comparisons apply only to actual hits.
 
 ### Memory map
 
@@ -369,11 +371,11 @@ See the VTRACE section (Tai tab). The port list there is part of this freeze.
 
 **Owner · All · Status · Draft**
 
-The instruction simulator is the contract. Hardware is correct when it matches the simulator, and the simulator is correct when it matches Kennedy's plain C renderer.
+The Verilator chip model is the runnable simulation contract (D18); there is no separate C++ instruction simulator. Hardware correctness is established via self-checking per-instruction tests (sw/tests/), golden camera frames against Kennedy's plain C reference renderer, and instruction trace comparison (tracediff.py) between the multi-cycle baseline and the pipelined core. Note the deliberate loss: without an independent instruction simulator, self-checking tests and RTL self-comparison do not constitute an external oracle, and all custom instructions rely on actual RTL stage availability. (Do not claim goldens are already approved or all RTL passes.) Differing CPI, MMIO polling loops, and CYCLES counter reads can legitimately alter retired instruction traces; replay alone does not eliminate timing differences, and raw tracediff acceptance requires inspecting timing deltas rather than claiming an automatic normalize-to-green.
 
 ### Per-instruction tests
 
-Each is a tiny program with a known answer stored to data memory, run on the simulator and in Verilator before anyone builds on that instruction.
+Each is a self-checking assembly program with PASS/FAIL status signaled via UART_TX (or ending in an expected hardware ERR halt checked with --expect-err), run in Verilator before anyone builds on that instruction.
 
 | Test | Checks | Expected |
 | --- | --- | --- |
@@ -401,7 +403,7 @@ Each is a tiny program with a known answer stored to data memory, run on the sim
 
 ### Regression
 
-`make check` runs every t\_ test and the golden camera shots on plain C, the simulator and Verilator, and diffs the traces. It has to be green before a Vivado build or a make board.
+`make check` runs every self-checking t_ test in Verilator and golden camera shots comparing plain C and Verilator (make vl). It has to be green before a Vivado build or a make board.
 
 ### Definition of done per stage
 
@@ -416,13 +418,13 @@ Each is a tiny program with a known answer stored to data memory, run on the sim
 
 ### Roles
 
-| Tai · GPU/CPU hardware | Bennett · toolchain, simulator, Verilator | Kennedy · engine, game, look |
+| Tai · GPU/CPU hardware | Bennett · toolchain, Verilator harness | Kennedy · engine, game, look |
 | --- | --- | --- |
 | Clocking, VGA, framebuffers, palette, swap, DDR3 chunk store (D14) | GCC, gpu.h, linker script, crt0, make | Plain C reference renderer (PNG) |
-| Stage 0 additions (Zmmul, MMIO, UART, $readmemh memories) | Instruction simulator | Render kernel, software DDA then VTRACE |
+| Stage 0 additions (Zmmul, MMIO, UART, $readmemh memories) | Verilator chip simulator harness & self-checking tests | Render kernel, software DDA then VTRACE |
 | `LANES` parameterization and Stage 1 ladder | Verilator harness, tracediff, make check, updatemem flow, key forwarder | Game (terrain, chunk manager, physics, picking, editing) |
 | World × 4, memory map wiring | Per-instruction tests, golden-frame regression | Textures, palette, 1/x table |
-| VTRACE RTL through the VTRACE agent, then integration (D12) | VTRACE simulator model and Verilator testbench | Devpost, demo video, pitch |
+| VTRACE RTL through the VTRACE agent, then integration (D12) | Verilator testbench & integration regression | Devpost, demo video, pitch |
 | Vivado builds, timing, resource report |  |  |
 
 ### Hour by hour
@@ -430,14 +432,14 @@ Each is a tiny program with a known answer stored to data memory, run on the sim
 | Hours | Tai | Bennett | Kennedy |
 | --- | --- | --- | --- |
 | 0–3 | VGA, framebuffer, palette, Zmmul, UART, MMIO, hex-initialized memories, first build. Start the DDR3 agent (P2b) at hour 0. | GCC, kc.ld, crt0, ELF-to-hex script, make board | Plain C renderer, game loop and chunk manager, with the same files building for laptop and chip |
-| 3–5 | Kernel frame at hour 3, then the game on the board with Kennedy (keys, swap timing). Merge the DDR3 chunk store by hour 5. | Simulator with RV32I, every custom instruction and the chunk engine, Verilator harness on Tai's RTL | Game on the board by hour 5 |
-| 5–10 | Stage 1 ladder to 8 lanes. Starts the VTRACE agent at hour 5 against the frozen port list. | Custom instructions in the simulator by hour 5 (hard deadline). Then per-instruction tests, tracediff, make check. | 8-lane kernel on the simulator, textures. C reference for one ray by hour 6. |
-| 10–12 | Integrate VTRACE into the multi-cycle core. Start the pipelining agent at hour 10. | VTRACE model in the simulator, regression on every RTL change | VTRACE path in the kernel |
+| 3–5 | Kernel frame at hour 3, then the game on the board with Kennedy (keys, swap timing). Merge the DDR3 chunk store by hour 5. | Verilator harness with RV32I, chunk engine model and Stage 0 self-checking tests on Tai's RTL | Game on the board by hour 5 |
+| 5–10 | Stage 1 ladder to 8 lanes. Starts the VTRACE agent at hour 5 against the frozen port list. | Custom instruction tests in Verilator as RTL stages land, tracediff, make check. | 8-lane kernel in Verilator, textures. C reference for one ray by hour 6. |
+| 10–12 | Integrate VTRACE into the multi-cycle core. Start the pipelining agent at hour 10. | Verilator harness VTRACE support, regression on every RTL change | VTRACE path in the kernel |
 | 12–15 | Review and integrate the pipelined core, with VTRACE as a stall | tracediff of the pipelined core against the multi-cycle core | Game polish, hotbar, crosshair |
 | 15–21 | Stretches in order (Stretch order, Tai tab), resource report | Regression on every stretch build, backup video | Devpost, video, pitch |
 | 21–24 | Freeze at hour 21, flash, rehearse | Freeze, rehearse | Pitch, rehearse |
 
-**Checkpoints.** Toolchain and the first kernel frame by hour 3. Game on the chip and custom instructions in the simulator by hour 5. SIMD frame on the board by hour 10. VTRACE by hour 12. Pipelined core by about hour 15. Freeze at hour 21.
+**Checkpoints.** Toolchain and the first kernel frame by hour 3. Game on the chip and Stage 0 tests in Verilator by hour 5. SIMD frame on the board by hour 10. VTRACE by hour 12. Pipelined core by about hour 15. Freeze at hour 21.
 
 If there's no SIMD frame at hour 10, demo the one-lane game and keep fixing SIMD behind it. Take one staggered nap each, ideally during long Vivado builds.
 
@@ -485,13 +487,13 @@ At any hour the question is "what's the best stage that works right now," never 
 | A judge questions the reused core | Questions at judging | Point to the "inspired by" credit (D11) and the weekend's commit history |
 | Pmod VGA doesn't arrive | No tracking by Thursday night | Resistor-ladder VGA |
 | SIMD core not working by hour 10 | Trace mismatches piling up | Demo the one-lane game |
-| Divergence or masking bugs | DIVERGE errors or wrong pixels on the simulator | Debug one 8-pixel group with a trace. Replace GPU\_IF with `sel()`. |
-| Multi-cycle too slow | Under 5 fps on the simulator's cycle estimate | Drop textures to flat colors, cap ray steps lower, shrink the view |
+| Divergence or masking bugs | DIVERGE errors or wrong pixels in Verilator | Debug one 8-pixel group with a trace. Replace GPU\_IF with `sel()`. |
+| Multi-cycle too slow | Under 5 fps on Verilator cycle count | Drop textures to flat colors, cap ray steps lower, shrink the view |
 | VTRACE late or broken | Fails its own testbench by hour 11 | Ship software DDA at 160×120 |
 | Two world copies (D17) plus GPU memory don't fit or close timing | Over 135 BRAM or negative slack | Shrink GPU memory (fewer mesh pages), or a 32³ world |
 | Vivado builds eat the night | More than 2 builds an hour | Debug in Verilator only. Program changes go through updatemem, not rebuilds. |
 | Game on the chip runs late | Not playable by hour 5 | Show the kernel with a scripted camera path while Kennedy finishes the game. Stage 1 still goes ahead. |
-| Bennett's column is too big | Toolchain not done by hour 3 | Kennedy takes the simulator. Bennett keeps the toolchain and Verilator. |
+| Bennett's column is too big | Toolchain not done by hour 3 | Simulator dropped under D18; Bennett keeps toolchain, Verilator harness and make check. |
 | Demo fumble at judging |  | Board flashed and running before judges arrive, backup video ready |
 | DDR3 won't calibrate | Standalone test not passing by hour 6 | Cut it. The chunk manager generates chunks procedurally through the same API, and DDR3 moves to the Next slide. |
 

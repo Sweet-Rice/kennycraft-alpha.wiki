@@ -55,7 +55,7 @@ The mask, BALLOT and MASKGET are LANES bits wide, zero-extended to 32. MASKALL s
 
 ## 2 · Masking semantics v1.0
 
-One LANES-bit active mask M decides which lanes an instruction affects. Lane i is active when M\[i\] = 1. Reset sets M = 0x01, empties the divergence stack and sets PC = 0. The simulator and the RTL implement these rules exactly, and every rule has a test.
+One LANES-bit active mask M decides which lanes an instruction affects. Lane i is active when M\[i\] = 1. Reset sets M = 0x01, empties the divergence stack and sets PC = 0. The Verilator harness and the RTL implement these rules exactly, and every rule has a test.
 
 ### Terms
 
@@ -143,9 +143,9 @@ Each prompt runs in its own fresh agent session, started in the repo, with the p
 | RTL | `rtl/` (`core/`, `soc/`, `display/`, `vtrace/`, `top.sv`, `kc_isa_pkg.sv`) |
 | Verilator testbenches | `tb/` |
 | Software, tests, linker script | `sw/` (`gpu.h`, `crt0.S`, `kc.ld`, `tests/t_*.S`), owned by Bennett |
-| Instruction simulator | `sim/`, owned by Bennett |
+| Simulator | Verilator harness (`tb/harness/`, binary `out/vl/kcvl`), owned by Bennett (D18; no separate C++ instruction simulator) |
 | Vivado | `fpga/` (`arty.xdc`, `build.tcl`), part xc7a100tcsg324-1 |
-| Make targets | `make sim`, `make vl`, `make check`, `make board` (Bennett tab, Make targets) |
+| Make targets | `make vl`, `make check`, `make board`, `make keys` (Bennett tab, Make targets) |
 
 ### Preamble (paste first in every session)
 
@@ -233,7 +233,7 @@ Touch only. rtl/core/*, rtl/soc/*, rtl/mem/*, tb/core/*.
 
 Done when.
 - Every existing CPU test still passes in Verilator.
-- t_zmmul, t_uart and t_illegal pass on the simulator and in Verilator with identical traces (make vl).
+- t_zmmul, t_uart and t_illegal pass as self-checking tests in Verilator (make vl). Note deliberate loss: without an independent instruction simulator, self-checking tests verify known results and error halts directly against the RTL rather than an external oracle.
 - Report the CPI of each instruction class measured with CYCLES, so the planning table on the Tai page can be replaced with real numbers.
 ```
 
@@ -251,7 +251,7 @@ Build.
 4. rtl/ddr/chunk_engine.sv on the 50 MHz side. A command queue of depth 8 fed by CHUNK_CMD. LOAD reads 256 x 128-bit transfers from DDR3 address (cz*256 + cx)*4096 and writes the 8,192 blocks into slot (cx mod 4, cz mod 4) of both world copies (D17). STORE reads that slot from copy 0 and writes it back. Pause while VTRACE busy is high. CHUNK_DONE increments once per finished command.
 5. rtl/ddr/world_remap.sv between every world requester (core, VTRACE) and world_mem. Physical x = (x + WIN_ORIGIN.x) mod 64, same for z. Reads in a slot whose SLOT_VALID bit is 0 return 0. The chunk engine bypasses the remap and writes physical addresses.
 6. The registers DDR_STATUS, CHUNK_CMD, CHUNK_DONE, SLOT_VALID and WIN_ORIGIN at the offsets in the Interfaces MMIO table. A CHUNK_CMD write while the queue is full stalls the core until there is room.
-7. rtl/ddr/ddr_model.sv. A behavioral stand-in for the MIG user interface (an array plus a fixed latency) so Verilator and Bennett's simulator can run the chunk engine without the real controller.
+7. rtl/ddr/ddr_model.sv. A behavioral stand-in for the MIG user interface (an array plus a fixed latency) so Verilator can run the chunk engine without the real controller.
 8. fpga/ddr_test/. A standalone bitstream that waits for calibration, writes a pattern into 64 chunks spread across all 256 MB, reads them back, and reports pass or fail on the LEDs and over UART.
 
 Touch only. rtl/ddr/*, tb/ddr/*, fpga/ddr_test/*, and the DDR3 pin and constraint lines in fpga/arty.xdc.
@@ -285,7 +285,7 @@ Done when.
 
 ## 5 · Prompts · Stage 1
 
-Two sessions, run back to back from hour 5. They cover the eight rungs of the Stage 1 bring-up ladder on the Tai page. Bennett's simulator must already implement every custom instruction, because it is the reference both sessions diff against.
+Two sessions, run back to back from hour 5. They cover the eight rungs of the Stage 1 bring-up ladder on the Tai page. Bennett's Verilator harness and self-checking test suite verify custom instructions and masking, with tracediff comparing LANES=8 against LANES=1 and the multi-cycle core. Note deliberate loss: there is no independent C++ instruction oracle; all custom instructions rely on actual RTL stage availability.
 
 ### P4 · Lanes, mask register and lane-serial LSU (rungs 1 to 4)
 
@@ -305,8 +305,8 @@ Touch only. rtl/core/*, tb/core/*.
 
 Done when, in this order, each one passing before you start the next.
 - Rung 1. LANES = 1 passes every Stage 0 test with an unchanged trace.
-- Rung 2. LANES = 8 with M stuck at 0x01 gives a trace identical to LANES = 1 on every test (tracediff).
-- Rung 3. t_laneid passes on the simulator and in Verilator.
+- Rung 2. LANES = 8 with M stuck at 0x01 gives a trace identical to LANES = 1 on every test (tracediff). Raw tracediff is required, though differing CPI in MMIO polling or CYCLES reads can legitimately change retire traces without indicating a logic fault.
+- Rung 3. t_laneid passes in Verilator as a self-checking test.
 - Rung 4. t_lsu_order and t_mmio_lanes pass. Report LSU cycles for 1, 4 and 8 active lanes.
 - Report LUT usage of the 8 register files.
 ```
@@ -322,15 +322,15 @@ Build.
 1. LMASK, MASKGET, MASKSET, BALLOT. BALLOT result is {0, rs1_nonzero & M} written to rd in every lane.
 2. Uniform check on branch outcomes and JALR targets across active lanes. A mismatch halts with ERR.DIVERGE and ERR_PC. With M = 0 there is no check and lane 0 decides.
 3. rtl/core/divstack.sv. 8 entries of {saved, else}, LANES bits each. Implement the pseudocode in Tai_2 section 2 line for line, including the DIVSTACK halts and the jump-on-empty cases. DIF and DELSE take the standard B-type immediate.
-4. Add the six tests listed at the end of Tai_2 section 2 (also in the Verification section, Shared tab). Coordinate the file names with Bennett, who owns sw/tests and the simulator.
+4. Add the six tests listed at the end of Tai_2 section 2 (also in the Verification section, Shared tab). Coordinate the file names with Bennett, who owns sw/tests and the Verilator test harness.
 
 Touch only. rtl/core/*, tb/core/*, sw/tests/ (new test files only).
 
 Done when, in order.
-- Rung 5. t_mask, t_ballot, t_maskgetset, t_mask_zero pass.
-- Rung 6. t_branch_uniform and t_jalr_uniform pass, and ERR_PC matches the faulting instruction.
-- Rung 7. t_divstack, t_divskip, t_div_nested_lmask, t_divstack_overflow pass.
-- Rung 8. Kennedy's 8-lane software DDA kernel matches the simulator pixel for pixel in make check, then on the board.
+- Rung 5. t_mask, t_ballot, t_maskgetset, t_mask_zero pass as self-checking tests in Verilator.
+- Rung 6. t_branch_uniform and t_jalr_uniform pass in Verilator, and ERR_PC matches the faulting instruction.
+- Rung 7. t_divstack, t_divskip, t_div_nested_lmask, t_divstack_overflow pass in Verilator.
+- Rung 8. Kennedy's 8-lane software DDA kernel matches the plain C reference renderer golden frames pixel for pixel in make check (make vl), then on the board. (Do not claim goldens are already approved or all RTL passes.)
 - Fill the Stage 1 row of the Actual utilization table, and report the measured fps from CYCLES.
 ```
 
@@ -350,7 +350,7 @@ Build.
 2. Per-lane state as listed. cfg_we writes cfg_field from cfg_data only in lanes set in lane_mask.
 3. On start, every lane in lane_mask walks. Four cycles per step with two world copies (D17): STEP picks the smallest tMax, moves the cell, adds tDelta with saturation at 0x7FFF_FFFF and issues world_addr, which is held for WORLD_LATENCY = 2 cycles. CHECK reads world_data and finishes the lane on a solid block (hit = 1) or on leaving 0..63 / 0..31 / 0..63 (hit = 0). The start cell is never tested.
 4. Stop when every active lane is done or max_steps is reached. A max_steps of 0 or an empty lane_mask raises done on the next cycle with no state change. Inactive lanes' results never change.
-5. result packs hit, face axis, face sign, block type and steps exactly as the VTRACE result table says. hit_cell packs x, y, z like VSET field 0. t_hit is Q16.16.
+5. result packs hit, face axis, face sign, block type and steps exactly as the VTRACE result table says. hit_cell packs x, y, z like VSET field 0. t_hit is Q16.16. Note that on a miss (hit = 0), face axis, face sign, block type, hit_cell, and t_hit are UNDEFINED (#6 lead decision); software and tests must assert hit = 0 and steps taken, with full result and VGET comparisons applying only to actual hits.
 6. World address = {y[4:0], z[5:0], x[5:0]}. world_data is valid WORLD_LATENCY cycles after world_addr (parameter, default 2 for two world copies; the testbench also runs it at 1).
 
 Touch only. rtl/vtrace/*, tb/vtrace/*.
@@ -376,7 +376,7 @@ Build.
 Touch only. rtl/core/* (decode, FSM, writeback only), rtl/mem/world_mem.sv, rtl/top.sv, tb/core/*.
 
 Done when.
-- t_vtrace passes on the simulator, in Verilator and on the board with identical traces.
+- t_vtrace passes as a self-checking test in Verilator and on the board against the C reference golden values.
 - Kennedy's VTRACE kernel produces the same pixels as the software DDA kernel in make check.
 - Timing met at 50 MHz. Fill the Stage 2 row of the Actual utilization table and report fps from CYCLES at 160x120.
 - If BRAM goes over 135 or timing fails, stop and report. The fallback is fewer GPU memory pages or a 32³ world (Tai page, Block RAM budget), and that is Tai's call.
@@ -405,7 +405,7 @@ Build.
 Touch only. rtl/core_pipe/*, the PIPELINED parameter line in rtl/top.sv, tb/core_pipe/*.
 
 Done when.
-- tracediff shows the pipelined and multi-cycle retired-instruction traces identical (pc, instr, mask, every lane's rd write) on every t_ test and on a 600-frame replay of a recorded play session.
+- tracediff shows the pipelined and multi-cycle retired-instruction traces identical (pc, instr, mask, every lane's rd write) on every self-checking t_ test and on a 600-frame replay of a recorded play session in Verilator. Note that differing CPI in MMIO polling loops or CYCLES reads can legitimately change retire traces; replay alone does not eliminate timing differences, so raw tracediff acceptance requires inspecting timing deltas rather than claiming normalize-to-green.
 - Every ERR test halts with the same ERR bit and ERR_PC on both cores.
 - Timing met at 50 MHz on xc7a100tcsg324-1. Report WNS, the critical path, LUT and FF deltas against the multi-cycle core, measured CPI, and fps at 160x120 and 320x240.
 - If the trace cannot be made identical by hour 14, stop and report the first mismatch. Tai decides whether to keep going.
@@ -432,7 +432,7 @@ Touch only. rtl/vtrace/*, the VGET decode lines in the core, kc_isa_pkg.sv, tb/v
 
 Done when.
 - The 10,000-ray testbench still matches on result, hit_cell and t_hit, and fog_acc matches an extended C reference within 1 LSB.
-- t_vtrace passes, and a new t_vtrace_fog passes on the simulator (Bennett adds field 2 there) and in Verilator.
+- t_vtrace passes, and a new t_vtrace_fog passes in Verilator (as a self-checking test).
 - Timing still met at 50 MHz and fps drops by under 5 percent.
 ```
 
