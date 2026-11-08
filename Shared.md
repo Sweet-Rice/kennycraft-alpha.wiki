@@ -75,7 +75,7 @@ Walk around generated terrain, break and place textured blocks, then point at th
 | D5 | Nov 6 | Compile with `rv32i_zmmul` (multiply, no divide) | MUL maps onto DSP slices. The kernel never divides. libgcc covers rare game-code division. | Bennett | ☐ T ☐ K ☐ B |
 | D6 | Nov 6 | Stage 2 targets 160×120. 320×240 waits for pipelining. | Multi-cycle frame math in the GPU Core section (Tai tab) | Tai | ☐ T ☐ K ☐ B |
 | D7 | Nov 6 | The core is one SystemVerilog design parameterized by `LANES`. Stage 0 is `LANES = 1`. | One codebase. Stage 1 starts as a parameter change, not a rewrite. | Tai | ☐ T ☐ K ☐ B |
-| D8 | Nov 6 | No bootloader. The program is compiled into instruction and data memory with $readmemh, and program changes reach the board through updatemem. UART carries only key bytes and debug text. | Takes out the hardest failure to debug on the board, a chip that silently never boots. updatemem swaps memory contents into an existing bitstream in seconds, so program changes still skip a full Vivado build. | Tai | ☐ T ☐ K ☐ B |
+| D8 | Nov 6 (amended Nov 8, CR6) | No bootloader. The program is compiled into instruction and data memory with $readmemh, and program changes reach the board through updatemem. UART carries only key bytes and debug text, plus CR6 command frames once the laptop has linked with HELLO. | Takes out the hardest failure to debug on the board, a chip that silently never boots. updatemem swaps memory contents into an existing bitstream in seconds, so program changes still skip a full Vivado build. | Tai | ☑ T ☐ K ☐ B |
 | D9 | Nov 6 (amended Nov 7) | Bennett owns the toolchain, the Verilator chip harness and make check. Kennedy iterates on plain C (laptop) and Verilator (make vl), and reaches the board only through make board. The separate C++ instruction simulator is dropped (D18, CR3). | The bootloader and driver work is gone. The Verilated RTL is the sole simulator, avoiding duplicate development, and Kennedy never waits on a Vivado build. | All (amended Tai) | ☑ T ☐ K ☐ B |
 | D10 | Nov 6 | VTRACE and pipelining are built in parallel by two agent sessions, starting at hour 5 and hour 10. The VTRACE agent only touches vtrace.sv and its testbench, against the frozen port list. The pipelining agent only touches the core and treats VTRACE as a stall. Tai integrates both. | Pulls VTRACE to hour 12 and a pipelined core to about hour 15 without two edits colliding in the core's control logic. Each agent has its own check (fixed-ray testbench, trace match against the multi-cycle core). | Tai | ☐ T ☐ K ☐ B |
 | D11 | Nov 6 | Build on Tai's existing RV32I core and credit it in the README as "inspired by" (answers Q1). | It is the Stage 0 baseline. Rewriting it would cost the hour 3 kernel frame. | Tai | ☐ T ☐ K ☐ B |
@@ -131,6 +131,7 @@ So nobody has to diff it by hand.
 | CR3 | Nov 7 | Bennett | Drop C++ instruction simulator and make sim: Verilator chip harness (kcvl) is the sole simulator. Self-checking assembly tests, Kennedy's plain C reference renderer golden frames, and cross-RTL traces replace the independent instruction oracle. All custom instructions rely on actual RTL stage availability. (D18, amends D9) | Avoid duplicate development under 24-hour hackathon constraints; Verilated RTL is the single runnable hardware model. | ☑ |  |  |
 | CR4 | Nov 7 | Kennedy | Chunk manager: replace the 8 KB generated bitmap with a per-chunk DDR3 tag in the y = 0 bedrock cells, including a per-boot nonce (D19). DMEM layout: the bitmap's 8 KB goes back to statics. | Data memory is the tightest budget on the chip | ☑ | ☑ |  |
 | CR5 | Nov 7 | Kennedy | Frame loop: move the FB\_SWAP wait from the top of the loop to just before the kernel launch (D21). | Overlap lane-0 prep with the vblank wait | ☑ | ☑ |  |
+| CR6 | Nov 8 | Kennedy | UART protocols: besides key bytes and debug text, the laptop may send command frames `A5, len, seq, op, payload (≤ 7), crc8` (CRC-8 poly 0x07, init 0, over len..payload) after a `HELLO` handshake. The chip answers with one `STATUS` per frame (ack/nack, credit, drained count) plus replies and events in the same format. Credit = RX\_DEPTH − RX\_RESERVE (a named constant, 4 today), so every window fits the 16-byte RX FIFO. Ops: place, break, fill (≤ 256 cells), spawn/move/state entity, query player/blocks/inventory/entity, set the HUD balance/quote/contract. The chip validates everything: CRC, placeable IDs 1–9, 1 ≤ y ≤ 28 (y = 0 tags untouched, D19), a player-set zone, READY slots, the player box, ≤ 1 edit / 256 cells / 4 dirty slots per frame. Debug text must be ASCII only. Never linked during key replays, so golden frames and UART test output stay byte-identical. Full format: Kennedy's post on issue #8 (Nov 8, 01:18 UTC). Game code only; amends D8. The RX FIFO stays 16 bytes until a demo shows it's too small (CR6b deferred); no per-contract block budget for now. | Lets the laptop agents (builder contractors, mobs, the KCN balance) drive the game without new hardware | ☑ |  |  |
 | CR7 | Nov 8 | Tai | ISA: custom-0 funct3 010 becomes QRCP rd, rs1 (D22); funct3 100 stays reserved. `is_illegal` gains a `has_qrcp` flag. | Reciprocals are the biggest single cost at Stage 2 | ☑ |  |  |
 
 ## Stages
@@ -365,7 +366,7 @@ Bootloader commands (retired by D8, kept only in case a bootloader comes back as
 
 Since D8, UART carries key bytes from the laptop and debug text from UART\_TX back to it. The world is generated on the chip at startup, or baked in with $readmemh like the program.
 
-**Fallback packets** (retired, the game runs on the chip from hour 5)
+**Fallback packets** (superseded by CR6 command frames, which also start with A5; kept for history)
 
 A5, opcode, len (1), payload, sum8(opcode, len, payload)
 
@@ -374,6 +375,7 @@ A5, opcode, len (1), payload, sum8(opcode, len, payload)
 | 0x01 | Camera block, 48 bytes |
 | 0x02 | Block edit · x, y, z, type (4 bytes) |
 
+**CR6 command frames** (laptop ↔ chip, after HELLO): `A5, len, seq, op, payload (0–7), crc8`. See CR6 in Change requests and issue #8 for the op tables.
 ### VTRACE module ports
 
 See the VTRACE section (Tai tab). The port list there is part of this freeze.
