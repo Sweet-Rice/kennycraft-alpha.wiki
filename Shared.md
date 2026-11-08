@@ -89,6 +89,7 @@ Walk around generated terrain, break and place textured blocks, then point at th
 | D19 | Nov 7 | The chunk manager decides "stored before?" from a 128-bit tag inside each chunk in DDR3, not an 8 KB bitmap in data memory. On store, 32 of the slot's y = 0 bedrock cells take a signature of (world seed, chunk id, format version, per-boot nonce). On load, a matching tag means stored before; anything else is generated as before. The tag cells are put back to bedrock before the slot is marked valid. Tags are only written into slots whose SLOT\_VALID bit is clear. The per-boot nonce makes a reset behave like the old bitmap (no chunk survives a reset); persistence across resets is an opt-in build flag. Game code only, no RTL or MMIO change; `KC_GEN_BITMAP=1` restores the bitmap. (CR4, amends D14) | Frees 8 KB of the 23.75 KB DMEM statics. The cost is one extra 164.6 µs LOAD the first time each chunk is visited. y = 0 is always bedrock and can't be broken or placed into, so the tag never hides game data. A false match has odds of 2⁻¹²⁸ per load. | Tai | ☑ T ☐ K ☐ B |
 | D20 | Nov 7 | Mask loops test BALLOT before LMASK: `while (ballot(p)) { ...; if (!ballot(p_next)) break; lmask(p_next); }`, so a mask loop never ends with M = 0. C code can't rely on a frozen lane's registers, so results that must survive an LMASK are stored to memory inside the loop, before the exit test. The hardware is unchanged: M = 0 is still legal, and loads and stores under it still touch nothing. Lane lint allows the extra uniform exit branch. (Tai\_2 section 2, Mask loops) | Rung 8 found that the 8-lane game rebooted. vtrace\_ref's loop ended with M = 0, and clang had spilled the saved mask to the stack. The reload under M = 0 loaded nothing, MASKSET took lane 0's stale register, and `ret` jumped to 0. Then 3,003 pixels came out as sky: clang had moved the next step's tMax updates above the LMASK, so finished lanes froze with their hit and t overwritten. | Tai | ☑ T ☐ K ☐ B |
 | D21 | Nov 7 | The frame loop waits for the previous FB\_SWAP to finish only just before the kernel launches, not at the top of the loop. Keys, physics, the chunk manager, edits and the camera write run first and overlap the vblank wait. Only the kernel and the overlay write the back buffer. (CR5, frame order in issue #2 section 5) | 0 bytes and no RTL change. Kennedy estimates 5–20 % more fps once frames are short enough for the vblank wait to matter. | Tai | ☑ T ☐ K ☐ B |
+| D22 | Nov 8 | QRCP rd, rs1 (custom-0 funct3 010): a per-lane hardware Q16.16 reciprocal, bit-exact with the game's `qrcp()`, gated by the build parameter `HAS_QRCP` (illegal without it). The core stalls until it's done; it writes rd only in active lanes. Enabled on the Stage 2 top first. (CR7, Tai\_2 sections 1 and 2) | At Stage 2, `qrcp` is 38% of a VTRACE frame (3 calls per 8-pixel group from ray setup, about 468 cycles each in software). A hardware unit of about 10–20 cycles is expected to lift 6.6 fps to about 9.5–10. It lands before the pipelined core (P8), so P8 includes it. | Tai | ☑ T ☐ K ☐ B |
 
 ### What changed from Kenny's Nov 4 plan
 
@@ -127,6 +128,7 @@ So nobody has to diff it by hand.
 | CR3 | Nov 7 | Bennett | Drop C++ instruction simulator and make sim: Verilator chip harness (kcvl) is the sole simulator. Self-checking assembly tests, Kennedy's plain C reference renderer golden frames, and cross-RTL traces replace the independent instruction oracle. All custom instructions rely on actual RTL stage availability. (D18, amends D9) | Avoid duplicate development under 24-hour hackathon constraints; Verilated RTL is the single runnable hardware model. | ☑ |  |  |
 | CR4 | Nov 7 | Kennedy | Chunk manager: replace the 8 KB generated bitmap with a per-chunk DDR3 tag in the y = 0 bedrock cells, including a per-boot nonce (D19). DMEM layout: the bitmap's 8 KB goes back to statics. | Data memory is the tightest budget on the chip | ☑ | ☑ |  |
 | CR5 | Nov 7 | Kennedy | Frame loop: move the FB\_SWAP wait from the top of the loop to just before the kernel launch (D21). | Overlap lane-0 prep with the vblank wait | ☑ | ☑ |  |
+| CR7 | Nov 8 | Tai | ISA: custom-0 funct3 010 becomes QRCP rd, rs1 (D22); funct3 100 stays reserved. `is_illegal` gains a `has_qrcp` flag. | Reciprocals are the biggest single cost at Stage 2 | ☑ |  |  |
 
 ## Stages
 
@@ -203,9 +205,10 @@ Sorted by when they're needed. If a row is late, the people in the Unblocks colu
 | BALLOT rd, rs1 | 011 | rd = bitmask of active lanes where rs1 ≠ 0 | **All lanes** |
 | MASKGET rd | 101 | rd = current mask | **All lanes** |
 | MASKSET rs1 | 110 | mask = low 8 bits of rs1 from the scalar lane | none |
+| QRCP rd, rs1 | 010 | rd = Q16.16 reciprocal of rs1, bit-exact with `qrcp()` (D22). Needs `HAS_QRCP`. | Active lanes |
 | MASKALL | 111 | mask = 0xFF | none |
 
-funct3 010 and 100 are reserved.
+funct3 100 is reserved.
 
 ### Divergence · opcode custom-2 (0x5B)
 

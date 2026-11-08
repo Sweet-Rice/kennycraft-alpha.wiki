@@ -31,6 +31,7 @@ R-type fields are funct7 \[31:25\] · rs2 \[24:20\] · rs1 \[19:15\] · funct3 \
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | LANEID rd | 0x0B | 000 | 0 | rd | 0 | 0 | `.insn r 0x0B, 0, 0, rd, x0, x0` | a0 → `0x0000050B` |
 | LMASK rs1 | 0x0B | 001 | 0 | 0 | rs1 | 0 | `.insn r 0x0B, 1, 0, x0, rs1, x0` | a1 → `0x0005900B` |
+| QRCP rd, rs1 | 0x0B | 010 | 0 | rd | rs1 | 0 | `.insn r 0x0B, 2, 0, rd, rs1, x0` | a0, a1 → `0x0005A50B` |
 | BALLOT rd, rs1 | 0x0B | 011 | 0 | rd | rs1 | 0 | `.insn r 0x0B, 3, 0, rd, rs1, x0` | a0, a1 → `0x0005B50B` |
 | MASKGET rd | 0x0B | 101 | 0 | rd | 0 | 0 | `.insn r 0x0B, 5, 0, rd, x0, x0` | a0 → `0x0000550B` |
 | MASKSET rs1 | 0x0B | 110 | 0 | 0 | rs1 | 0 | `.insn r 0x0B, 6, 0, x0, rs1, x0` | a1 → `0x0005E00B` |
@@ -44,10 +45,12 @@ R-type fields are funct7 \[31:25\] · rs2 \[24:20\] · rs1 \[19:15\] · funct3 \
 
 ### Illegal custom encodings
 
-- custom-0 (0x0B) with funct3 010 or 100, or funct7 ≠ 0.
+- custom-0 (0x0B) with funct3 100, or funct7 ≠ 0. QRCP (funct3 010) also needs rs2 = 0.
 - custom-1 (0x2B) with funct3 011 to 111, VSET with funct7 ≥ 8, VTRACE with funct7 ≠ 0, or VGET with funct7 ≥ 2 (field 2 is reserved for the fog stretch).
 - custom-2 (0x5B) with funct3 011 to 111.
-- Any custom instruction in a build where its unit is absent (custom-1 before Stage 2, custom-2 before the divergence stack lands in Stage 1).
+- Any custom instruction in a build where its unit is absent (custom-1 before Stage 2, custom-2 before the divergence stack lands in Stage 1, QRCP in a build with `HAS_QRCP = 0`).
+
+**QRCP** (D22) writes the Q16.16 reciprocal of rs1 to rd in each active lane. The result is bit-exact with `qrcp()` in `game/src/fixed.c` (main `8760b55`) for all 2³² inputs, and that C function is the normative definition: x < 4 (including every negative x) gives Q16\_BIG = 2³⁰; otherwise normalize, take the 9-bit seed, apply one Newton step, shift back, and saturate at Q16\_BIG.
 
 ### Width with LANES < 8
 
@@ -68,6 +71,7 @@ One LANES-bit active mask M decides which lanes an instruction affects. Lane i i
 | Class | Active lanes | Inactive lanes | Shared state and checks |
 | --- | --- | --- | --- |
 | ALU, LUI, AUIPC, MUL family, LANEID | Write rd | rd unchanged | None |
+| QRCP rd, rs1 | rd = qrcp(rs1) | rd unchanged | None. Fixed latency, the core stalls until it's done |
 | Loads | Access memory and write rd | No memory access, rd unchanged | Lane accesses run in ascending lane order |
 | Stores | Write memory | No memory access | Ascending lane order, so on equal addresses the highest active lane wins |
 | MMIO loads and stores | One bus access per active lane | None | Side effects happen once per active lane. Reading UART\_RX with 8 lanes active pops 8 bytes, so touch MMIO only with M = 0x01 |
