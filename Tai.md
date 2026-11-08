@@ -392,6 +392,7 @@ int32_t  t = VGET(1);
 | Stage 2 pipelined core, `top_s2p` (P8) | 17,617 | 9,920 | 130.5 | 40 | 50 MHz core (WNS +1.71 ns, about 55 MHz), 25 MHz pixel. Verilator, game at `f17813c`: 689,130 cycles = 72.6 fps at 160×120 (multi-cycle 1,578,959 = 31.7), game CPI 3.38 (6.20 multi-cycle, measured before #54). Board: 53 new frames/s at 160×120 while turning (60 Hz display cap), 16.1 fps at 320×240 | Nov 8 (PR #55, build 2da777) |
 | `top_s2p` without GPU memory (D27) | 17,528 | 9,919 | 113.5 | 40 | 50 MHz core (WNS +2.22 ns, about 56 MHz), 25 MHz pixel | Nov 8 (PR #58, build 4a48d7) |
 | `top_s2p` + 2-cycle and async VTRACE, 32-bit framebuffer port, LSU coalescing (D28, D29) | 20,932 | 11,545 | 113.5 | 40 | 50 MHz core (WNS +1.06 ns, about 53 MHz), 25 MHz pixel. Verilator, game at `c0947a0`: 306,152 cycles = 163.3 fps at 160×120 (was 414,353), 1,186,942 = 42.1 fps at 320×240 (was 1,607,090). Board while turning: 53 new frames/s at 160×120 (display cap), 36.2 fps at 320×240. The game doesn't use async VTRACE yet | Nov 8 (PR #60, build cdfed5) |
+| `top_s2p` + hotbar skip, async VTRACE kernel, 3-step QRCP (PR #61) | 20,951 | 11,545 | 113.5 | 40 | 50 MHz core (WNS +1.04 ns, about 53 MHz), 25 MHz pixel. Verilator: 253,550 cycles = 197.2 fps at 160×120 (was 306,152), 967,285 = 51.7 fps at 320×240 (was 1,186,942); multi-cycle 591,378 = 84.5 fps at 160×120 (was 814,710; the multi-cycle core's fetch overlap, `top_s2` WNS +2.77 ns). Board while turning: 45.6 fps at 320×240 | Nov 8 (PR #61, build 790bba) |
 
 ### VGA timing (640×480 at 60 Hz)
 
