@@ -373,12 +373,12 @@ int32_t  t = VGET(1);
 | Instruction memory | 32 KB | 8 | Initialized from kc\_imem.hex |
 | Data memory | 32 KB | 8 | Camera, game state, 1/x table, arena, lane stacks (chunk tags live in DDR3, D19) |
 | World window × 2 copies (D17) | 64 KB each (4 bits × 131,072 blocks) | 32 | Copy n serves lanes 4n to 4n + 3. Holds 4 × 4 chunks (D14). |
-| GPU memory (D17) | 68 KB | 17 | Tile rasterizer mesh pages and command lists, 0x7000\_0000 |
-| Framebuffer × 2 | 76,800 B each | 38 | Dual-clock |
+| GPU memory (D17) | 68 KB | 17 | Was the tile rasterizer's mesh pages and command lists at 0x7000\_0000. Unused since D25; kept until a CR removes it |
+| Framebuffer × 2 (× 3 on `top_s2`, D24) | 76,800 B each | 38 (57 with 3) | Dual-clock. `FB_COUNT` = 3 adds the third buffer for triple buffering |
 | Textures | 16 types × 3 faces × 16 × 16 × 4 bits | 2 | Top, side, bottom. Unused since D23 (flat vertex colors); kept until a CR removes them |
 | Palette | 256 × 12 bits | 1 |  |
 | DDR3 FIFOs | 2 × (128 bits × 512) | 4 | Chunk read and write data across clock domains |
-| **Total** |  | **110 of 135** | Register files are LUT RAM. MIG itself uses LUTs, not BRAM. |
+| **Total** |  | **110 of 135 (130.5 on `top_s2` with QRCP and 3 framebuffers)** | Register files are LUT RAM. MIG itself uses LUTs, not BRAM. |
 
 **If it doesn't fit or close timing.** Shrink GPU memory (fewer mesh pages), or a 32 × 32 × 32 world.
 
@@ -390,6 +390,7 @@ int32_t  t = VGET(1);
 | Stage 1 | 11,228 | 6,422 | 109.5 | 32 | 50 MHz core (WNS +2.07 ns, about 56 MHz), 25 MHz pixel. Measured: 1.75 fps ray tracer, 1.45 fps rasterizer at 160×120 | Nov 7 (PR #35, build a098ef) |
 | Stage 2 | 13,067 | 8,567 | 109.5 | 32 | 50 MHz core (WNS +1.81 ns, about 55 MHz), 25 MHz pixel. Measured: 6.61 fps VTRACE kernel at 160×120 (plan about 32; `qrcp` is 38% of the frame) | Nov 8 (PR #36, build 6f4528) |
 | Stage 2 + QRCP (D22) | 14,914 | 9,014 | 111.5 | 40 | 50 MHz core (WNS +2.06 ns, about 57 MHz), 25 MHz pixel. Measured in Verilator: 9.92 fps VTRACE kernel with the `KC_QRCP` game at 160×120 (5.04 M cycles, exactly 6 refreshes, so vblank-bound); `qrcp` is 1.3% of the frame. Each per-lane unit is about 200 LUT, 55 FF, 1 DSP; the +2 BRAM36 are the seed ROMs | Nov 8 (PR #40, build 39920e) |
+| Stage 2 + QRCP + triple buffering (D24) | 15,204 | 9,210 | 130.5 | 40 | 50 MHz core (WNS +2.29 ns, about 58 MHz), 25 MHz pixel. Measured in Verilator: 4.005 M cycles = 12.48 fps VTRACE with the `KC_QRCP` game (was 4.20 M, exactly 5 refreshes, with 2 buffers). On the board through the capture card: about 12.3 fps (new frames every 4 or 5 refreshes), 0 torn frames | Nov 8 (PR #48, build d3ccad) |
 
 ### VGA timing (640×480 at 60 Hz)
 
@@ -407,10 +408,10 @@ Sync pulses are active low. The nominal pixel clock is 25.175 MHz. 25.0 MHz work
 - Delay HSYNC, VSYNC and blank by the same number of cycles as the BRAM + palette read latency.
 - Pixel byte → palette → RGB444 → Pmod VGA.
 
-### Double buffering
+### Double and triple buffering
 
-- One select bit picks the front buffer. The CPU always writes the back buffer at 0x4000\_0000.
-- Writing FB\_SWAP sets `swap_pending`. At the start of vblank the select bit flips and `swap_pending` clears.
+- **`FB_COUNT` = 2** (Stages 0 and 1). One select bit picks the front buffer. The CPU always writes the back buffer at 0x4000\_0000. Writing FB\_SWAP sets `swap_pending`. At the start of vblank the select bit flips and `swap_pending` clears.
+- **`FB_COUNT` = 3** (`top_s2`, D24). The buffers are front (scanned out), ready (an optional finished frame) and draw (the CPU's buffer at 0x4000\_0000). Writing FB\_SWAP makes the draw buffer ready, replacing an older ready frame (mailbox), and hands the CPU the third buffer through a toggle handshake across the clocks. FB\_SWAP reads 1 only during that hand-over, about 10 core cycles. At the start of vblank a ready buffer becomes the front.
 - The game polls FB\_SWAP with mask 0x01 until it reads 0 just before the kernel starts drawing the next frame (D21). Lane-0 work that never touches the back buffer (keys, physics, chunk manager, camera) runs before that wait, overlapping vblank. MMIO is only touched with mask 0x01 (Tai\_2 section 2).
 
 ### Display chain

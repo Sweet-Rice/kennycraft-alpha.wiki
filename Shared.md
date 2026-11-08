@@ -295,7 +295,7 @@ MMIO at 0x5000\_0000
 
 | Offset | Name | Access | Meaning |
 | --- | --- | --- | --- |
-| 0x00 | FB\_SWAP | W / R | Write 1 to request a swap at the next vsync. Reads 1 while the swap is still pending. |
+| 0x00 | FB\_SWAP | W / R | Write 1 to request a swap at the next vsync. With 2 framebuffers it reads 1 while the swap is still pending. With 3 (`FB_COUNT` = 3, D24) the finished frame is queued for the next vsync, and it reads 1 only for the ~10-cycle hand-over of the next draw buffer. |
 | 0x04 | FRAME\_COUNT | R | Increments every vsync |
 | 0x08 | VSYNC | R | 1 during vertical blank |
 | 0x0C | CYCLES | R | Free-running core cycle counter (for profiling) |
@@ -404,7 +404,7 @@ Each is a self-checking assembly program with PASS/FAIL status signaled via UART
 | t\_divskip | All-false and all-true conditions | DIF and DELSE jumps taken |
 | t\_zmmul | MUL, MULH, MULHSU, MULHU on edge values | Known products |
 | t\_uart | Echo bytes | Same bytes back |
-| t\_fbswap | Draw, swap, poll | FB\_SWAP reads 0 after vsync |
+| t\_fbswap | Draw, swap, poll (2 framebuffers; `t_fbswap3` at Stage 2 with 3, D24) | FB\_SWAP reads 0 after vsync (with 3: within the hand-over, without a vsync) |
 | t\_vtrace | Fixed rays in a fixed world | Matches the C reference |
 | t\_mask\_zero | Mask loop where the last lane drops out | Loop exits, BALLOT wrote 0 in every lane |
 | t\_mmio\_lanes | UART\_RX read under mask 0x03 | Two bytes popped, in lane order |
