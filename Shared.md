@@ -202,10 +202,10 @@ Sorted by when they're needed. If a row is late, the people in the Unblocks colu
 | --- | --- | --- | --- |
 | LANEID rd | 000 | rd = this lane's index, 0–7 | Active lanes |
 | LMASK rs1 | 001 | Each lane where rs1 = 0 becomes inactive (mask &= rs1 ≠ 0) | none |
+| QRCP rd, rs1 | 010 | rd = Q16.16 reciprocal of rs1, bit-exact with `qrcp()` (D22). Needs `HAS_QRCP`. | Active lanes |
 | BALLOT rd, rs1 | 011 | rd = bitmask of active lanes where rs1 ≠ 0 | **All lanes** |
 | MASKGET rd | 101 | rd = current mask | **All lanes** |
 | MASKSET rs1 | 110 | mask = low 8 bits of rs1 from the scalar lane | none |
-| QRCP rd, rs1 | 010 | rd = Q16.16 reciprocal of rs1, bit-exact with `qrcp()` (D22). Needs `HAS_QRCP`. | Active lanes |
 | MASKALL | 111 | mask = 0xFF | none |
 
 funct3 100 is reserved.
