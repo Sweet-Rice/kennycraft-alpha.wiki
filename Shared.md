@@ -376,6 +376,7 @@ A5, opcode, len (1), payload, sum8(opcode, len, payload)
 | 0x02 | Block edit · x, y, z, type (4 bytes) |
 
 **CR6 command frames** (laptop ↔ chip, after HELLO): `A5, len, seq, op, payload (0–7), crc8`. See CR6 in Change requests and issue #8 for the op tables.
+
 ### VTRACE module ports
 
 See the VTRACE section (Tai tab). The port list there is part of this freeze.
