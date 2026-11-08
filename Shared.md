@@ -90,6 +90,7 @@ Walk around generated terrain, break and place textured blocks, then point at th
 | D20 | Nov 7 | Mask loops test BALLOT before LMASK: `while (ballot(p)) { ...; if (!ballot(p_next)) break; lmask(p_next); }`, so a mask loop never ends with M = 0. C code can't rely on a frozen lane's registers, so results that must survive an LMASK are stored to memory inside the loop, before the exit test. The hardware is unchanged: M = 0 is still legal, and loads and stores under it still touch nothing. Lane lint allows the extra uniform exit branch. (Tai\_2 section 2, Mask loops) | Rung 8 found that the 8-lane game rebooted. vtrace\_ref's loop ended with M = 0, and clang had spilled the saved mask to the stack. The reload under M = 0 loaded nothing, MASKSET took lane 0's stale register, and `ret` jumped to 0. Then 3,003 pixels came out as sky: clang had moved the next step's tMax updates above the LMASK, so finished lanes froze with their hit and t overwritten. | Tai | ☑ T ☐ K ☐ B |
 | D21 | Nov 7 | The frame loop waits for the previous FB\_SWAP to finish only just before the kernel launches, not at the top of the loop. Keys, physics, the chunk manager, edits and the camera write run first and overlap the vblank wait. Only the kernel and the overlay write the back buffer. (CR5, frame order in issue #2 section 5) | 0 bytes and no RTL change. Kennedy estimates 5–20 % more fps once frames are short enough for the vblank wait to matter. | Tai | ☑ T ☐ K ☐ B |
 | D22 | Nov 8 | QRCP rd, rs1 (custom-0 funct3 010): a per-lane hardware Q16.16 reciprocal, bit-exact with the game's `qrcp()`, gated by the build parameter `HAS_QRCP` (illegal without it). The core stalls until it's done; it writes rd only in active lanes. Enabled on the Stage 2 top first. (CR7, Tai\_2 sections 1 and 2) | At Stage 2, `qrcp` is 38% of a VTRACE frame (3 calls per 8-pixel group from ray setup, about 468 cycles each in software). A hardware unit of about 10–20 cycles is expected to lift 6.6 fps to about 9.5–10. It lands before the pipelined core (P8), so P8 includes it. | Tai | ☑ T ☐ K ☐ B |
+| D23 | Nov 8 | Rendering uses voxels and flat vertex colors only, with no textures: one color index per (block type, face), from a table that `gen_assets.py` generates. Both renderers and the hotbar use it, and nothing on the chip samples texture memory. The pixel byte keeps its format, with bits 7:4 now the face color index. The texture BRAM and the 0x3000\_0000 region stay in the design for now; removing them needs its own CR. (Josh's rendering rule, PR #37) | Fewer instructions per pixel: no texel addressing in either renderer, the rasterizer interpolates only 1/z (2 divides per triangle instead of 6), and the ray tracer drops the hit-point multiplies. The 8-lane rasterizer goes from 31.08 M to 21.0 M cycles per frame (−32%). | Tai | ☑ T ☐ K ☐ B |
 
 ### What changed from Kenny's Nov 4 plan
 
@@ -329,7 +330,7 @@ The slot always comes from the chunk coordinates (mod 4), so the command never n
 
 | Bits | Meaning |
 | --- | --- |
-| 7:4 | Texel color index |
+| 7:4 | Color index (the block face's flat color, D23; was the texel color index) |
 | 3:2 | Face shade |
 | 1:0 | Fog level |
 

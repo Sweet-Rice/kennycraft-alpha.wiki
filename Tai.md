@@ -375,7 +375,7 @@ int32_t  t = VGET(1);
 | World window × 2 copies (D17) | 64 KB each (4 bits × 131,072 blocks) | 32 | Copy n serves lanes 4n to 4n + 3. Holds 4 × 4 chunks (D14). |
 | GPU memory (D17) | 68 KB | 17 | Tile rasterizer mesh pages and command lists, 0x7000\_0000 |
 | Framebuffer × 2 | 76,800 B each | 38 | Dual-clock |
-| Textures | 16 types × 3 faces × 16 × 16 × 4 bits | 2 | Top, side, bottom |
+| Textures | 16 types × 3 faces × 16 × 16 × 4 bits | 2 | Top, side, bottom. Unused since D23 (flat vertex colors); kept until a CR removes them |
 | Palette | 256 × 12 bits | 1 |  |
 | DDR3 FIFOs | 2 × (128 bits × 512) | 4 | Chunk read and write data across clock domains |
 | **Total** |  | **110 of 135** | Register files are LUT RAM. MIG itself uses LUTs, not BRAM. |
