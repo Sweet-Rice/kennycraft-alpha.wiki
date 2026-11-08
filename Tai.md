@@ -108,7 +108,6 @@ top
 ├── dmem             32 KB
 ├── world_remap      window origin and slot-valid, between core/VTRACE and world_mem
 ├── world_mem        2 copies (D17), 4-bit wide, the 64 x 32 x 64 window
-├── gpu_mem          68 KB at 0x7000_0000, tile rasterizer (D17)
 ├── chunk_engine      DDR3 <-> window slot copies, MMIO 0x2C to 0x3C
 │   ├── ddr_clk      MMCM, 166.67 MHz and 200 MHz for MIG
 │   └── mig_ddr3     Xilinx MIG, 256 MB DDR3L
@@ -129,7 +128,7 @@ Entry criteria. Stage 1 renders pixel-exact against the simulator and make check
 | Data hazards | Forward EX → EX and MEM → EX. Stall 1 cycle on load-use. |
 | Branches | Resolve in EX, flush 2. Predict not-taken. |
 | MUL | 2-cycle, stall the pipe |
-| Serialized LSU | Stalls the whole pipe for (active lanes + 1) cycles |
+| Serialized LSU | Stalls the whole pipe for (bus accesses + 1) cycles: one access per active lane, except that lanes in the same dmem or framebuffer word share one (CR11) |
 | Mask changes | Treat LMASK, MASKSET, MASKALL, DIF, DELSE and DENDIF like taken branches and flush behind them. Simple and correct. |
 | Expected gain | CPI from about 4 to about 1.3, roughly 3× frame rate |
 
@@ -179,11 +178,11 @@ Entry criteria. Stage 1 renders pixel-exact against the simulator and make check
 
 ### Lane-serial LSU
 
-- A priority encoder picks the next active lane.
-- Issue lane n's address while lane n−1's load data comes back, so N active lanes take about N + 1 cycles.
+- A priority encoder picks the lowest pending lane. When it targets dmem or the framebuffer and no pending lane targets MMIO, every pending lane in the same word goes out in the same access (coalescing, CR11). For stores, the byte enables are ORed and each byte comes from the highest lane that writes it, so the highest active lane still wins on equal bytes. MMIO, world, textures and unmapped addresses stay one access per lane, lowest lane first.
+- Issue the next access while the previous one's load data comes back, so G accesses take about G + 1 cycles (N + 1 with no coalescing).
 - Loaded values land in a per-lane result register and are written back together in WRITEBACK.
 - A store to the world region writes the same address in both world copies.
-- World ports are owned by the core except while VTRACE is busy (the core is stalled then anyway).
+- World ports are owned by the core except while VTRACE is busy. During an asynchronous walk (`VTRACE x0`, CR10) a world load or store and any MMIO store wait in MEM until the walk is done.
 
 ### Divergence
 
@@ -305,11 +304,11 @@ else if (world[x, y, z] != air)             → done, hit = 1, t_hit = t
 - The start cell is never tested.
 - Stops when every active lane is done or the step cap (scalar rs1) is reached.
 
-### v1 timing (multi-cycle)
+### Timing: 2 cycles per step (D28)
 
-Four cycles per step with two world copies (D17). STEP computes the next cell and issues the world address. CHECK reads the block type and decides. Each copy has two ports, so 4 lanes read per cycle and the 8 lanes take two read cycles per step. With four copies it would be two cycles per step, every lane on its own BRAM port.
+Each copy has two ports, so 4 lanes read per cycle and the 8 lanes take two read cycles per step: with two world copies (D17), 2 cycles per step is the bandwidth floor. A step period is WORLD\_LATENCY cycles. Step p + 1 is taken speculatively on the edge that ends step p's period, before step p's block type is known. Step p is checked in the first cycle of step p + 1. A lane that finishes there (hit or out of the world) takes its speculative step back, by delta: it keeps step p's axis, old tMax and out-of-world flag. So its cell, block type, axis, sign, t and step count are exactly step p's. No step past the step cap is taken, not even speculatively. A walk of N steps keeps busy high for 2N + 1 cycles. With four copies (WORLD\_LATENCY = 1) the same logic does one step per cycle.
 
-**v2 later.** One step per cycle by stepping speculatively. The check lags one cycle behind, and on a hit the unit rolls back to the previous cell, which it keeps in a register.
+Earlier versions were 4 cycles per step (STEP, WAIT, WAIT, CHECK), then 3 (the next step taken on the CHECK edge).
 
 ### World addressing
 
@@ -373,14 +372,13 @@ int32_t  t = VGET(1);
 | Instruction memory | 32 KB | 8 | Initialized from kc\_imem.hex |
 | Data memory | 32 KB | 8 | Camera, game state, 1/x table, arena, lane stacks (chunk tags live in DDR3, D19) |
 | World window × 2 copies (D17) | 64 KB each (4 bits × 131,072 blocks) | 32 | Copy n serves lanes 4n to 4n + 3. Holds 4 × 4 chunks (D14). |
-| GPU memory (D17) | 68 KB | 17 | Was the tile rasterizer's mesh pages and command lists at 0x7000\_0000. Unused since D25; kept until a CR removes it |
-| Framebuffer × 2 (× 3 on `top_s2`, D24) | 76,800 B each | 38 (57 with 3) | Dual-clock. `FB_COUNT` = 3 adds the third buffer for triple buffering |
+| Framebuffer × 2 (× 3 on `top_s2`, D24) | 76,800 B each | 38 (57 with 3) | Dual-clock. `FB_COUNT` = 3 adds the third buffer for triple buffering. Each buffer is 19 banks of 1K × 32 with byte write enables: a 32-bit core port (CR11), a byte per pixel clock on the display side |
 | Textures | 16 types × 3 faces × 16 × 16 × 4 bits | 2 | Top, side, bottom. Unused since D23 (flat vertex colors); kept until a CR removes them |
 | Palette | 256 × 12 bits | 1 |  |
 | DDR3 FIFOs | 2 × (128 bits × 512) | 4 | Chunk read and write data across clock domains |
-| **Total** |  | **110 of 135 (130.5 on `top_s2` with QRCP and 3 framebuffers)** | Register files are LUT RAM. MIG itself uses LUTs, not BRAM. |
+| **Total** |  | **93 of 135 (113.5 on `top_s2` with QRCP and 3 framebuffers)** | Register files are LUT RAM. MIG itself uses LUTs, not BRAM. The 68 KB GPU memory at 0x7000\_0000 (17 BRAM36, D17) was removed after D25 (D27). |
 
-**If it doesn't fit or close timing.** Shrink GPU memory (fewer mesh pages), or a 32 × 32 × 32 world.
+**If it doesn't fit or close timing.** A 32 × 32 × 32 world.
 
 ### Actual utilization (fill in from Vivado)
 
@@ -391,6 +389,9 @@ int32_t  t = VGET(1);
 | Stage 2 | 13,067 | 8,567 | 109.5 | 32 | 50 MHz core (WNS +1.81 ns, about 55 MHz), 25 MHz pixel. Measured: 6.61 fps VTRACE kernel at 160×120 (plan about 32; `qrcp` is 38% of the frame) | Nov 8 (PR #36, build 6f4528) |
 | Stage 2 + QRCP (D22) | 14,914 | 9,014 | 111.5 | 40 | 50 MHz core (WNS +2.06 ns, about 57 MHz), 25 MHz pixel. Measured in Verilator: 9.92 fps VTRACE kernel with the `KC_QRCP` game at 160×120 (5.04 M cycles, exactly 6 refreshes, so vblank-bound); `qrcp` is 1.3% of the frame. Each per-lane unit is about 200 LUT, 55 FF, 1 DSP; the +2 BRAM36 are the seed ROMs | Nov 8 (PR #40, build 39920e) |
 | Stage 2 + QRCP + triple buffering (D24) | 15,204 | 9,210 | 130.5 | 40 | 50 MHz core (WNS +2.29 ns, about 58 MHz), 25 MHz pixel. Measured in Verilator: 4.005 M cycles = 12.48 fps VTRACE with the `KC_QRCP` game (was 4.20 M, exactly 5 refreshes, with 2 buffers). On the board through the capture card: about 12.3 fps (new frames every 4 or 5 refreshes), 0 torn frames | Nov 8 (PR #48, build d3ccad) |
+| Stage 2 pipelined core, `top_s2p` (P8) | 17,617 | 9,920 | 130.5 | 40 | 50 MHz core (WNS +1.71 ns, about 55 MHz), 25 MHz pixel. Verilator, game at `f17813c`: 689,130 cycles = 72.6 fps at 160×120 (multi-cycle 1,578,959 = 31.7), game CPI 3.38 (6.20 multi-cycle, measured before #54). Board: 53 new frames/s at 160×120 while turning (60 Hz display cap), 16.1 fps at 320×240 | Nov 8 (PR #55, build 2da777) |
+| `top_s2p` without GPU memory (D27) | 17,528 | 9,919 | 113.5 | 40 | 50 MHz core (WNS +2.22 ns, about 56 MHz), 25 MHz pixel | Nov 8 (PR #58, build 4a48d7) |
+| `top_s2p` + 2-cycle and async VTRACE, 32-bit framebuffer port, LSU coalescing (D28, D29) | 20,932 | 11,545 | 113.5 | 40 | 50 MHz core (WNS +1.06 ns, about 53 MHz), 25 MHz pixel. Verilator, game at `c0947a0`: 306,152 cycles = 163.3 fps at 160×120 (was 414,353), 1,186,942 = 42.1 fps at 320×240 (was 1,607,090). Board while turning: 53 new frames/s at 160×120 (display cap), 36.2 fps at 320×240. The game doesn't use async VTRACE yet | Nov 8 (PR #60, build cdfed5) |
 
 ### VGA timing (640×480 at 60 Hz)
 

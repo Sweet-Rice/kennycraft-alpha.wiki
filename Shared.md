@@ -94,6 +94,9 @@ Walk around generated terrain, break and place textured blocks, then point at th
 | D24 | Nov 8 | Triple buffering, gated by the build parameter `FB_COUNT` (2 or 3, default 2; Stage 2 `top_s2` uses 3). With 3 buffers the CPU always draws into the draw buffer at 0x4000\_0000, which works like a mailbox. Writing FB\_SWAP makes the draw buffer the ready buffer, replacing any older ready frame, and hands the CPU the free buffer at once. At the start of vblank the ready buffer becomes the front buffer, and the old front buffer becomes free. FB\_SWAP reads 1 only while no free buffer can be handed out yet (a handshake still crossing clock domains), so the game's existing wait loop (D21) needs no change. Memory map, MMIO offsets and the pixel byte are unchanged. (CR8) | With double buffering every frame rounds up to a whole number of refreshes: VTRACE + QRCP is 4.20 M cycles, exactly 5 refreshes, and D21 can't overlap it (#41). With a third buffer the frame time is just the render time. Cost: +19 BRAM36 (130.5 of 135 on `top_s2`). | Tai | ☑ T ☐ K ☐ B |
 | D25 | Nov 8 | The game drops the tile rasterizer (`raster.c`, `mesh.c`, the `chip-raster` builds); VTRACE ray tracing is the only renderer. The GPU memory at 0x7000\_0000 (D17, 17 BRAM36) stays in the hardware for now; removing it needs its own CR. | The 8-lane rasterizer never beat the ray tracer (1.45 vs 1.75 fps at Stage 1), and VTRACE + QRCP is now 11.9 fps. One renderer means less code to keep correct, and it frees the GPU memory BRAM for a later CR. | Tai | ☑ T ☐ K ☐ B |
 | D26 | Nov 8 | Entity models on the ray tracer: up to 16 entities drawn as flat-colored boxes composited into the VTRACE frame, and walking to a target on the chip (PR #47). Game code only: entity state in data memory, no new MMIO or hardware. A frame with no entity on screen must cost the same as without the feature, so the entity test happens once per 4 × 2 pixel block (uniform across lanes) and is skipped when no box overlaps the block. | Mobs and builder agents (CR6 SPAWN/MOVE) need something to show. The first version added 0.84 M cycles per frame with zero entities (11.9 → 9.9 fps), which isn't acceptable. | Tai | ☑ T ☐ K ☐ B |
+| D27 | Nov 8 | Remove the 68 KB GPU memory at 0x7000\_0000 (D17). 0x7 joins the unmapped regions: loads read 0, stores are dropped, no error. (CR9, PR #58) | Its only user, the tile rasterizer, left with D25. It frees 17 BRAM36: `top_s2` goes from 130.5 to 113.5. | Tai | ☑ T ☐ K ☐ B |
+| D28 | Nov 8 | VTRACE takes 2 cycles per step (was 4): the next step is taken speculatively before the current one is checked, and a lane that finishes takes it back. `VTRACE x0, rs1` is asynchronous: it starts the walk and retires at once; interlocks keep every result as if the walk had finished first. VGET field 3 returns the VTRACE result. (CR10, Tai\_2 sections 1 and 2, PR #60) | The VTRACE stall was 23% of a pipelined frame. 2 cycles per step is the bandwidth floor of two world copies. The async form lets the kernel overlap the next group's ray setup with the walk. | Tai | ☑ T ☐ K ☐ B |
+| D29 | Nov 8 | The framebuffer core port is 32 bits wide with byte enables, and the LSU coalesces: lanes whose dmem or framebuffer accesses fall in the same word share one bus access. MMIO, world and textures stay one access per lane. Results are the same as in ascending lane order. (CR11, PR #60) | An 8-pixel framebuffer write was 8 byte accesses, and uniform 8-lane dmem loads were 8 accesses for one word. Together with D28: 414,353 → 306,152 cycles per pipelined frame at 160×120. | Tai | ☑ T ☐ K ☐ B |
 
 ### What changed from Kenny's Nov 4 plan
 
@@ -134,6 +137,9 @@ So nobody has to diff it by hand.
 | CR5 | Nov 7 | Kennedy | Frame loop: move the FB\_SWAP wait from the top of the loop to just before the kernel launch (D21). | Overlap lane-0 prep with the vblank wait | ☑ | ☑ |  |
 | CR6 | Nov 8 | Kennedy | UART protocols: besides key bytes and debug text, the laptop may send command frames `A5, len, seq, op, payload (≤ 7), crc8` (CRC-8 poly 0x07, init 0, over len..payload) after a `HELLO` handshake. The chip answers with one `STATUS` per frame (ack/nack, credit, drained count) plus replies and events in the same format. Credit = RX\_DEPTH − RX\_RESERVE (a named constant, 4 today), so every window fits the 16-byte RX FIFO. Ops: place, break, fill (≤ 256 cells), spawn/move/state entity, query player/blocks/inventory/entity, set the HUD balance/quote/contract. The chip validates everything: CRC, placeable IDs 1–9, 1 ≤ y ≤ 28 (y = 0 tags untouched, D19), a player-set zone, READY slots, the player box, ≤ 1 edit / 256 cells / 4 dirty slots per frame. Debug text must be ASCII only. Never linked during key replays, so golden frames and UART test output stay byte-identical. Full format: Kennedy's post on issue #8 (Nov 8, 01:18 UTC). Game code only; amends D8. The RX FIFO stays 16 bytes until a demo shows it's too small (CR6b deferred); no per-contract block budget for now. | Lets the laptop agents (builder contractors, mobs, the KCN balance) drive the game without new hardware | ☑ |  |  |
 | CR7 | Nov 8 | Tai | ISA: custom-0 funct3 010 becomes QRCP rd, rs1 (D22); funct3 100 stays reserved. `is_illegal` gains a `has_qrcp` flag. | Reciprocals are the biggest single cost at Stage 2 | ☑ |  |  |
+| CR9 | Nov 8 | Tai | Memory map: 0x7000\_0000 is unmapped; the GPU memory (CR2, D17) is removed (D27). | Unused since D25; frees 17 BRAM36 | ☑ |  |  |
+| CR10 | Nov 8 | Tai | ISA: `VTRACE x0, rs1` is asynchronous, with interlocks (custom-1 instructions, world loads/stores and MMIO stores wait for the walk). VGET funct7 = 3 is legal and returns the 16-bit VTRACE result, zero-extended; field 2 stays reserved for fog, fields 4 and up are illegal (D28). | Overlap ray setup with the walk | ☑ |  |  |
+| CR11 | Nov 8 | Tai | Display core-side port: a word port, fb\_be\[3:0\], fb\_addr\[14:0\], fb\_wdata/fb\_rdata\[31:0\], 1-cycle read latency (was a byte port). LSU: same-word dmem/framebuffer lanes share one access (D29). | Fewer bus cycles per frame | ☑ |  |  |
 
 ## Stages
 
@@ -230,8 +236,8 @@ Stack depth 8. Overflow or underflow sets `ERR.DIVSTACK` and halts. The jump tar
 | Instruction | funct3 | funct7 | Effect |
 | --- | --- | --- | --- |
 | VSET rs1 | 000 | field 0–7 | Load one field of each active lane's ray state |
-| VTRACE rd, rs1 | 001 | 0 | Step every active lane's ray up to rs1 (scalar) steps until it hits a solid block or leaves the world. Stalls until all lanes finish. |
-| VGET rd | 010 | field 0–1 | Read back a result field |
+| VTRACE rd, rs1 | 001 | 0 | Step every active lane's ray up to rs1 (scalar) steps until it hits a solid block or leaves the world. rd ≠ x0: stalls until all lanes finish, then writes the result. rd = x0: asynchronous, retires at once; later custom-1 instructions, world loads/stores and MMIO stores wait for the walk (D28). |
+| VGET rd | 010 | field 0, 1 or 3 | Read back a result field |
 
 VSET fields
 
@@ -252,7 +258,7 @@ VTRACE result (rd, low 16 bits)
 | 7:4 | Block type |
 | 15:8 | Steps taken |
 
-**VGET fields** · 0 hit cell (packed like VSET field 0) · 1 t at hit (Q16.16)
+**VGET fields** · 0 hit cell (packed like VSET field 0) · 1 t at hit (Q16.16) · 2 reserved (fog stretch; illegal) · 3 VTRACE result (the 16-bit value VTRACE rd writes, zero-extended) · 4 and up illegal
 
 The start cell itself is never tested. A ray that leaves the world returns hit = 0. On a miss (hit = 0), face axis, face sign, block type, hit_cell and t_hit are undefined (Tai, Nov 7); software and tests assert only hit = 0 and steps taken. Full result and VGET comparisons apply only to hits.
 
@@ -267,8 +273,7 @@ The start cell itself is never tested. A ray that leaves the world returns hit =
 | 0x4000\_0000 | Back framebuffer, one byte per pixel, stride always 320 | Read / write |
 | 0x5000\_0000 | MMIO (table below) | Read / write |
 | 0x6000\_0000 | Output palette, 256 entries of RGB444 | Write |
-| 0x7000\_0000 | GPU memory, 68 KB (0x7000\_0000 to 0x7001\_0FFF): the tile rasterizer's mesh pages and per-tile command lists (D17). Offsets at or above 0x1\_1000 read 0 and drop writes. | Read / write |
-| 0x8000\_0000 to 0xF000\_0000 | Unmapped | Loads return 0, stores are dropped, no error |
+| 0x7000\_0000 to 0xF000\_0000 | Unmapped (0x7 held GPU memory until D27) | Loads return 0, stores are dropped, no error |
 | Not mapped | DDR3, 256 MB, chunks only (D14) | Only through the chunk engine (MMIO 0x2C to 0x3C) |
 
 Data memory layout
@@ -411,7 +416,7 @@ Each is a self-checking assembly program with PASS/FAIL status signaled via UART
 | t\_jalr\_uniform | JALR with lane-dependent targets | ERR.DIVERGE set, ERR\_PC correct |
 | t\_div\_nested\_lmask | LMASK inside a then-body | DENDIF restores the mask from before DIF |
 | t\_divstack\_overflow | Nine nested DIFs | ERR.DIVSTACK set |
-| t\_illegal | DIV, ECALL, a CSR read, a misaligned LW, VGET field 2 | Each sets ERR.ILLEGAL |
+| t\_illegal | DIV, ECALL, a CSR read, a misaligned LW, VGET field 2, VGET field 4 | Each sets ERR.ILLEGAL |
 | t\_chunk\_roundtrip | Fill a slot, store it, clear it, load it back | Every block matches, CHUNK\_DONE advanced by 2 |
 | t\_slot\_valid | Load and VTRACE into a slot with its valid bit cleared | Reads return air, rays pass through |
 | t\_ring | Move WIN\_ORIGIN by one chunk, read the same absolute block | Same value before and after |
@@ -505,7 +510,7 @@ At any hour the question is "what's the best stage that works right now," never 
 | Divergence or masking bugs | DIVERGE errors or wrong pixels in Verilator | Debug one 8-pixel group with a trace. Replace GPU\_IF with `sel()`. |
 | Multi-cycle too slow | Under 5 fps on Verilator cycle count | Drop textures to flat colors, cap ray steps lower, shrink the view |
 | VTRACE late or broken | Fails its own testbench by hour 11 | Ship software DDA at 160×120 |
-| Two world copies (D17) plus GPU memory don't fit or close timing | Over 135 BRAM or negative slack | Shrink GPU memory (fewer mesh pages), or a 32³ world |
+| Two world copies (D17) don't fit or close timing | Over 135 BRAM or negative slack | A 32³ world |
 | Vivado builds eat the night | More than 2 builds an hour | Debug in Verilator only. Program changes go through updatemem, not rebuilds. |
 | Game on the chip runs late | Not playable by hour 5 | Show the kernel with a scripted camera path while Kennedy finishes the game. Stage 1 still goes ahead. |
 | Bennett's column is too big | Toolchain not done by hour 3 | Simulator dropped under D18; Bennett keeps toolchain, Verilator harness and make check. |

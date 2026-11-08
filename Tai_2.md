@@ -18,7 +18,7 @@ The core runs RV32I + Zmmul plus 12 custom instructions in three opcode spaces. 
 | Misaligned load or store (LW/SW not 4-aligned, LH/LHU/SH not 2-aligned) | Illegal |
 | Fetch outside instruction memory | Illegal |
 | Taken branch, JAL or JALR whose target is not 4-aligned | Illegal at the branch or jump itself: ERR\_PC is its own PC, the target is never fetched and the link register is not written (D16) |
-| Load or store to an unmapped region (address bits 31:28 = 0x8 to 0xF, or GPU memory at offsets ≥ 0x1\_1000) | Loads return 0, stores are dropped, no error |
+| Load or store to an unmapped region (address bits 31:28 = 0x7 to 0xF; 0x7 held GPU memory until D27) | Loads return 0, stores are dropped, no error |
 | Anything else: every opcode, funct3 or funct7 this section does not define (including 16-bit compressed words) | Illegal (D16) |
 
 "Illegal" always means set ERR.ILLEGAL, latch the PC into ERR\_PC and halt until reset. Reset clears ERR and ERR\_PC.
@@ -38,7 +38,7 @@ R-type fields are funct7 \[31:25\] · rs2 \[24:20\] · rs1 \[19:15\] · funct3 \
 | MASKALL | 0x0B | 111 | 0 | 0 | 0 | 0 | `.insn r 0x0B, 7, 0, x0, x0, x0` | `0x0000700B` |
 | VSET field, rs1 | 0x2B | 000 | field 0 to 7 | 0 | rs1 | 0 | `.insn r 0x2B, 0, field, x0, rs1, x0` | 3, a1 → `0x0605802B` |
 | VTRACE rd, rs1 | 0x2B | 001 | 0 | rd | rs1 (step cap) | 0 | `.insn r 0x2B, 1, 0, rd, rs1, x0` | a0, a1 → `0x0005952B` |
-| VGET rd, field | 0x2B | 010 | field 0 or 1 | rd | 0 | 0 | `.insn r 0x2B, 2, field, rd, x0, x0` | a0, 1 → `0x0200252B` |
+| VGET rd, field | 0x2B | 010 | field 0, 1 or 3 | rd | 0 | 0 | `.insn r 0x2B, 2, field, rd, x0, x0` | a0, 1 → `0x0200252B` |
 | DIF rs1, label | 0x5B | 000 | B-type imm | B-type imm | rs1 | 0 | `.insn b 0x5B, 0, rs1, x0, label` | a1, +16 → `0x0005885B` |
 | DELSE label | 0x5B | 001 | B-type imm | B-type imm | 0 | 0 | `.insn b 0x5B, 1, x0, x0, label` | +8 → `0x0000145B` |
 | DENDIF | 0x5B | 010 | 0 | 0 | 0 | 0 | `.insn r 0x5B, 2, 0, x0, x0, x0` | `0x0000205B` |
@@ -46,7 +46,7 @@ R-type fields are funct7 \[31:25\] · rs2 \[24:20\] · rs1 \[19:15\] · funct3 \
 ### Illegal custom encodings
 
 - custom-0 (0x0B) with funct3 100, or funct7 ≠ 0. QRCP (funct3 010) also needs rs2 = 0.
-- custom-1 (0x2B) with funct3 011 to 111, VSET with funct7 ≥ 8, VTRACE with funct7 ≠ 0, or VGET with funct7 ≥ 2 (field 2 is reserved for the fog stretch).
+- custom-1 (0x2B) with funct3 011 to 111, VSET with funct7 ≥ 8, VTRACE with funct7 ≠ 0, or VGET with funct7 = 2 or ≥ 4 (field 2 is reserved for the fog stretch).
 - custom-2 (0x5B) with funct3 011 to 111.
 - Any custom instruction in a build where its unit is absent (custom-1 before Stage 2, custom-2 before the divergence stack lands in Stage 1, QRCP in a build with `HAS_QRCP = 0`).
 
@@ -72,8 +72,8 @@ One LANES-bit active mask M decides which lanes an instruction affects. Lane i i
 | --- | --- | --- | --- |
 | ALU, LUI, AUIPC, MUL family, LANEID | Write rd | rd unchanged | None |
 | QRCP rd, rs1 | rd = qrcp(rs1) | rd unchanged | None. Fixed latency, the core stalls until it's done |
-| Loads | Access memory and write rd | No memory access, rd unchanged | Lane accesses run in ascending lane order |
-| Stores | Write memory | No memory access | Ascending lane order, so on equal addresses the highest active lane wins |
+| Loads | Access memory and write rd | No memory access, rd unchanged | Lane accesses run in ascending lane order. Lanes in the same dmem or framebuffer word may share one bus access (CR11); the result is the same as lane order |
+| Stores | Write memory | No memory access | Ascending lane order, so on equal addresses the highest active lane wins. A shared dmem or framebuffer access (CR11) keeps that: each byte comes from the highest lane writing it |
 | MMIO loads and stores | One bus access per active lane | None | Side effects happen once per active lane. Reading UART\_RX with 8 lanes active pops 8 bytes, so touch MMIO only with M = 0x01 |
 | BEQ, BNE, BLT, BGE, BLTU, BGEU | Compare | Ignored | Uniform check on the taken/not-taken outcome. Disagreement halts with ERR.DIVERGE. With M = 0 the outcome is lane 0's |
 | JAL | Write the link register | Link unchanged | PC update is shared |
@@ -84,7 +84,7 @@ One LANES-bit active mask M decides which lanes an instruction affects. Lane i i
 | MASKSET rs1 | No register write | No register write | M = scalar lane's rs1\[LANES-1:0\]. This can wake inactive lanes, whose registers may hold stale values |
 | MASKALL | No register write | No register write | M = all ones |
 | VSET field, rs1 | Ray state field = rs1 | Ray state unchanged | None |
-| VTRACE rd, rs1 | Ray walks, rd = result | Ray state and rd unchanged | Step cap = scalar lane's rs1\[7:0\]. A cap of 0 or M = 0 finishes at once with no writes. The core stalls until every active ray is done |
+| VTRACE rd, rs1 | Ray walks, rd = result | Ray state and rd unchanged | Step cap = scalar lane's rs1\[7:0\]. A cap of 0 or M = 0 finishes at once with no writes. With rd ≠ x0 the core stalls until every active ray is done. With rd = x0 the walk is asynchronous (CR10): VTRACE retires at once, writes nothing, and the walk runs on behind later instructions. Interlocks make every result the same as if the walk had finished before the next instruction: while it is in flight, a custom-1 instruction (VSET, VTRACE, VGET), a load or store to the world region and a store to MMIO wait until it is done. Read the result with VGET field 3 |
 | VGET rd, field | Write rd | rd unchanged | None |
 | x0 | Never written | Never written | None |
 
@@ -135,7 +135,7 @@ C code can't rely on a frozen lane's registers, or on a mask saved in a register
 | t\_jalr\_uniform | A JALR with lane-dependent targets halts with ERR.DIVERGE and the right ERR\_PC |
 | t\_div\_nested\_lmask | LMASK inside a then-body is undone by DENDIF |
 | t\_divstack\_overflow | Nine nested DIFs halt with ERR.DIVSTACK |
-| t\_illegal | DIV, ECALL, a CSR read, a misaligned LW and VGET field 2 each halt with ERR.ILLEGAL |
+| t\_illegal | DIV, ECALL, a CSR read, a misaligned LW, VGET field 2 and VGET field 4 each halt with ERR.ILLEGAL |
 
 ## 3 · How to run these prompts
 
@@ -207,7 +207,7 @@ Build.
 4. Swap logic. A write of 1 to FB_SWAP sets swap_pending. At the first pixel clock of vblank the select bit flips and swap_pending clears. FB_SWAP, VSYNC and FRAME_COUNT cross into the 50 MHz domain through two-flop synchronizers.
 5. FB_MODE 0 reads (vy>>1)*320+(hx>>1). FB_MODE 1 reads (vy>>2)*320+(hx>>2). Delay hsync, vsync and blank by the BRAM plus palette latency so pixels line up.
 6. rtl/display/palette.sv. 256 x 12-bit RGB444, written from the core side at 0x6000_0000 (one entry per 32-bit store, low 12 bits), read on the pixel side.
-7. Core-side port, all on the 50 MHz clock. fb_we, fb_re, fb_addr[16:0], fb_wdata[7:0], fb_rdata[7:0] with 1-cycle read latency. pal_we, pal_addr[7:0], pal_wdata[11:0]. swap_req, swap_pending, vblank, frame_count[31:0], fb_mode.
+7. Core-side port, all on the 50 MHz clock. fb_we, fb_re, fb_addr[16:0], fb_wdata[7:0], fb_rdata[7:0] with 1-cycle read latency (amended by CR11: a word port, fb_be[3:0], fb_addr[14:0] word address, fb_wdata[31:0], fb_rdata[31:0], 1-cycle read latency; pixel 4 × fb_addr + k is byte k). pal_we, pal_addr[7:0], pal_wdata[11:0]. swap_req, swap_pending, vblank, frame_count[31:0], fb_mode.
 8. fpga/arty.xdc. Pmod VGA pins for the two adjacent Pmod headers. Leave a TODO naming which header pair, and stop to ask if the Digilent Pmod VGA pinout is not in the repo.
 
 Touch only. rtl/display/*, tb/display/*, fpga/arty.xdc (VGA and clock pins only).
@@ -431,7 +431,7 @@ Read. Tai page, VTRACE Ray Unit and Stretch order. Tai_2 sections 1 and 2. Kenny
 This changes a frozen interface. Before writing RTL, write the change request row for the Decisions section (Shared page) and stop until Tai confirms it. The proposed change follows.
 - Fog is any air cell with y < FOG_Y. All eight VSET fields are taken, so FOG_Y is a module parameter (default 12) in v1.
 - Each step taken through a fog cell adds the step's t increment (new t minus previous t, Q16.16) to fog_acc.
-- VGET field 2 returns fog_acc (Q16.16) in active lanes. Field 2 stops being illegal. Fields 3 and up stay illegal.
+- VGET field 2 returns fog_acc (Q16.16) in active lanes. Field 2 stops being illegal. Field 3 is the VTRACE result (CR10); fields 4 and up stay illegal.
 - fog_acc clears on VTRACE start in active lanes.
 
 Touch only. rtl/vtrace/*, the VGET decode lines in the core, kc_isa_pkg.sv, tb/vtrace/*.

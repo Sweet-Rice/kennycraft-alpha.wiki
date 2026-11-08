@@ -111,7 +111,6 @@ ENTRY(_start)
 MEMORY {
   IMEM   (rx) : ORIGIN = 0x00000000, LENGTH = 32K
   DMEM   (rw) : ORIGIN = 0x10000100, LENGTH = 0x5F00
-  GPUMEM (rw) : ORIGIN = 0x70000000, LENGTH = 0x11000
 }
 SECTIONS {
   .text   : { KEEP(*(.text.start)) *(.text*) } > IMEM
@@ -126,12 +125,11 @@ SECTIONS {
     . = ALIGN(4);
     __bss_end = .;
   } > DMEM
-  .gpumem (NOLOAD) : { *(.gpumem*) } > GPUMEM
   /DISCARD/ : { *(.note*) }
 }
 ```
 
-`.rodata` and small read-only data (`.srodata`) go in data memory because instruction memory isn't readable by loads. Both memory images are loaded when the FPGA is configured, so initialized data (`.data`, `.sdata`) requires no copying at startup. Stacks sit above 0x1000\_6000 and aren't in the linker script. `.bss` and small BSS (`.sbss`) are 4-byte aligned and zero-initialized at startup by `crt0.S` from `__bss_start` to `__bss_end`. `.gpumem` is the 68 KB GPU memory at 0x7000\_0000 (D17): the rasterizer puts its mesh pages and command lists there with `__attribute__((section(".gpumem")))`. It is NOLOAD, so it is not in either hex image, and its contents are undefined until the game writes them. The RISC-V GCC links with `--gc-sections` and `--build-id` by default, so `ENTRY` and `KEEP` hold the startup code and the build-id note is discarded rather than placed ahead of `.text` at address 0.
+`.rodata` and small read-only data (`.srodata`) go in data memory because instruction memory isn't readable by loads. Both memory images are loaded when the FPGA is configured, so initialized data (`.data`, `.sdata`) requires no copying at startup. Stacks sit above 0x1000\_6000 and aren't in the linker script. `.bss` and small BSS (`.sbss`) are 4-byte aligned and zero-initialized at startup by `crt0.S` from `__bss_start` to `__bss_end`. The `.gpumem` section and its 68 KB region at 0x7000\_0000 are gone with the GPU memory (D27). The RISC-V GCC links with `--gc-sections` and `--build-id` by default, so `ENTRY` and `KEEP` hold the startup code and the build-id note is discarded rather than placed ahead of `.text` at address 0.
 
 ### Startup (crt0.S)
 
