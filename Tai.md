@@ -387,7 +387,7 @@ int32_t  t = VGET(1);
 | Build | LUTs | FFs | BRAM36 | DSP | Fmax | Date |
 | --- | --- | --- | --- | --- | --- | --- |
 | Stage 0 | 6,467 | 5,265 | 109.5 | 4 | 50 MHz core (WNS +4.59 ns, about 65 MHz), 25 MHz pixel | Nov 7 (PR #21, build 2f2d53) |
-| Stage 1 |  |  |  |  |  |  |
+| Stage 1 | 11,228 | 6,422 | 109.5 | 32 | 50 MHz core (WNS +2.07 ns, about 56 MHz), 25 MHz pixel. Measured: 1.75 fps ray tracer, 1.45 fps rasterizer at 160×120 | Nov 7 (PR #35, build a098ef) |
 | Stage 2 |  |  |  |  |  |  |
 
 ### VGA timing (640×480 at 60 Hz)
