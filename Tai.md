@@ -389,6 +389,7 @@ int32_t  t = VGET(1);
 | Stage 0 | 6,467 | 5,265 | 109.5 | 4 | 50 MHz core (WNS +4.59 ns, about 65 MHz), 25 MHz pixel | Nov 7 (PR #21, build 2f2d53) |
 | Stage 1 | 11,228 | 6,422 | 109.5 | 32 | 50 MHz core (WNS +2.07 ns, about 56 MHz), 25 MHz pixel. Measured: 1.75 fps ray tracer, 1.45 fps rasterizer at 160×120 | Nov 7 (PR #35, build a098ef) |
 | Stage 2 | 13,067 | 8,567 | 109.5 | 32 | 50 MHz core (WNS +1.81 ns, about 55 MHz), 25 MHz pixel. Measured: 6.61 fps VTRACE kernel at 160×120 (plan about 32; `qrcp` is 38% of the frame) | Nov 8 (PR #36, build 6f4528) |
+| Stage 2 + QRCP (D22) | 14,914 | 9,014 | 111.5 | 40 | 50 MHz core (WNS +2.06 ns, about 57 MHz), 25 MHz pixel. Measured in Verilator: 9.92 fps VTRACE kernel with the `KC_QRCP` game at 160×120 (5.04 M cycles, exactly 6 refreshes, so vblank-bound); `qrcp` is 1.3% of the frame. Each per-lane unit is about 200 LUT, 55 FF, 1 DSP; the +2 BRAM36 are the seed ROMs | Nov 8 (PR #40, build 39920e) |
 
 ### VGA timing (640×480 at 60 Hz)
 
